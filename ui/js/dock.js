@@ -1,3 +1,4 @@
+import { cancelMouseCapture } from "./mouse-capture.js";
 import { openPreferences, setupPreferences, shortcutSettings, showSettingsError } from "./settings.js";
 import {
   accentColor,
@@ -2461,6 +2462,7 @@ async function loadDiagnosticLogs() {
 }
 
 async function closeSettingsModal(wasSaved = false) {
+  cancelMouseCapture();
   if (wasSaved !== true && state.config?.settings) {
     if (typeof state.savedIconSize === "number") {
       state.config.settings.iconSize = state.savedIconSize;
@@ -4206,6 +4208,7 @@ async function init() {
   });
 
   els.settingsForm.addEventListener("submit", async (ev) => {
+    cancelMouseCapture();
     ev.preventDefault();
     const prevLoc = state.config.settings.weatherLocation || "";
     const prevUnit = state.config.settings.weatherUnit || "C";

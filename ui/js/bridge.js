@@ -104,6 +104,7 @@ function defaultMockConfig() {
       dockletTheme: "follow-icons",
       dockShortcut: "",
       dockMouseButton: "off",
+      weatherLocation: "Lima",
       iconSize: 50,
       magnification: 1.62,
       magnificationRadius: 165,
@@ -551,7 +552,31 @@ export async function invokeCmd(cmd, args = {}) {
         entries: ["[00:00:00.000] [INFO] [app] Vista previa iniciada"],
       };
     case "open_logs_folder":
-    case "extract_icon":
+    case "get_weather":
+      return {
+        locationName: args.location || "Lima", provider: "Ejemplo local", tempC: 23, feelsLikeC: 24,
+        humidityPct: 67, windKmh: 12, conditionCode: "partly-cloudy", conditionLabel: "Parcialmente nublado",
+        isDay: true, fetchedAt: new Date().toISOString(),
+      };
+    case "list_dev_ports":
+      return [3000, 8080].map((port, i) => ({
+        port, pid: 8000 + i, isDev: true, processName: i ? "python.exe" : "node.exe",
+        parentName: i ? "Windsurf" : "Visual Studio Code", localAddr: "127.0.0.1", protocol: "TCP",
+        url: "http://127.0.0.1:" + port,
+      }));
+    case "list_system_tray_items":
+      return {
+        networkOnline: true,
+        apps: [["cloud", "Nube"], ["discord", "Discord"], ["docker", "Docker"],
+          ["shield", "Protección"], ["mail", "Correo"], ["music", "Música"]]
+          .map(([id, name], i) => ({id, name, tooltip: name, exePath: "preview:" + id, pid: 500 + i})),
+      };
+    case "extract_icon": {
+      if (!args.path?.startsWith("preview:")) return null;
+      const { getPresetSvg } = await import("./icons-svg.js");
+      const svg = getPresetSvg(args.path.slice(8));
+      return svg ? "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg) : null;
+    }
     case "update_hit_rect":
     case "set_modal_overlay_mode":
     case "launch_dock_item":

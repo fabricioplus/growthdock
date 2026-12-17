@@ -21,27 +21,9 @@ pub enum MouseTrigger {
     Middle,
     Back,
     Forward,
-}
-
-impl MouseTrigger {
-    #[cfg(windows)]
-    pub fn pressed(self) -> bool {
-        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-            GetAsyncKeyState, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2,
-        };
-        let button = match self {
-            Self::Off => return false,
-            Self::Middle => VK_MBUTTON,
-            Self::Back => VK_XBUTTON1,
-            Self::Forward => VK_XBUTTON2,
-        };
-        unsafe { GetAsyncKeyState(button as i32) < 0 }
-    }
-
-    #[cfg(not(windows))]
-    pub fn pressed(self) -> bool {
-        false
-    }
+    Button6,
+    Button7,
+    Button8,
 }
 
 #[cfg(windows)]

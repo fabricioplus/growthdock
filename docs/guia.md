@@ -1,10 +1,8 @@
 # Guía de GrowthDock
 
-[Volver al README](../README.md) · [Descargar para Windows x64](https://github.com/fabricioplus/growthdock/releases/download/v0.1.0/GrowthDock_0.1.0_x64-setup.exe)
+[Volver al README](../README.md) · [Descargar para Windows x64](https://github.com/fabricioplus/growthdock/releases/download/v0.1.2/GrowthDock_0.1.2_x64-setup.exe)
 
-## Novedades de la versión local 0.1.1
-
-El instalador público de la versión 0.1.0 conserva la interfaz anterior. Estas opciones corresponden al código de la versión 0.1.1.
+## Ajustes de GrowthDock 0.1.2
 
 | Sección de Ajustes | Para qué sirve |
 | --- | --- |
@@ -16,12 +14,26 @@ El instalador público de la versión 0.1.0 conserva la interfaz anterior. Estas
 
 ### Mostrar el dock con el teclado o el ratón
 
-1. Abre **Ajustes → Atajos**. Ambos accesos vienen desactivados.
-2. Para una sola tecla, elige una de función, por ejemplo `F8`. También puedes elegir modificadores y una tecla, como `Ctrl + Alt + D`. Las letras, números y el espacio requieren Ctrl, Alt o Win. Si Windows rechaza una combinación, elige otra. El ajuste anterior se conserva.
-3. En **Botón del ratón**, elige el clic central o uno de los dos botones laterales. El botón conserva su acción en otras aplicaciones. Para botones adicionales puedes asignar el atajo de teclado en el software del ratón.
-4. Pulsa **Guardar cambios**. El acceso muestra el dock durante al menos 2,5 segundos. Si activaste la ocultación automática, mantén el cursor sobre la barra para seguir usándola. En pantalla completa puedes invocarla temporalmente.
+Abre **Ajustes → Atajos**. Puedes activar el ratón y el teclado de forma independiente. Ambos accesos vienen desactivados.
 
-Para desactivar el teclado, pulsa **Quitar**. Para el ratón selecciona **Desactivado**. Guarda los cambios.
+1. Pulsa **Detectar botón**. Tienes 12 segundos para presionar el botón del ratón que quieras usar. Con **Esc** cancelas la detección.
+2. Comprueba qué aparece en **Mostrar el dock**. Puedes elegir el clic central, los laterales Atrás y Adelante o los botones 6, 7 y 8 cuando el controlador los comunica a Windows. Los clics izquierdo y derecho se reservan para el uso normal.
+3. Si el programa del fabricante envía una combinación de teclas, aparecerá en **Atajo de teclado**. Revisa también el campo del ratón, porque guardar un atajo de teclado conserva cualquier botón que ya tuvieras asignado.
+4. Pulsa **Guardar cambios**. El acceso muestra el dock durante al menos 2,5 segundos, incluso a pantalla completa. Si activaste la ocultación automática, mantén el cursor sobre la barra para seguir usándola.
+
+![Ejemplo de la detección del botón 7 antes de guardar](assets/raton.png)
+
+**¿No hay señal?** Algunos botones cambian los DPI o el perfil dentro del propio ratón. Si el software del fabricante permite reasignarlos, configura uno para que envíe `F13`, vuelve a GrowthDock y pulsa **Detectar botón**. El botón conserva su función en otras aplicaciones. Evita asignar una acción que interfiera con tu trabajo.
+
+**Para elegir las teclas manualmente**, usa una tecla de función como `F8` o una combinación como `Ctrl + Alt + D`. Las letras, los números y el espacio requieren Ctrl, Alt o Win. Si Windows rechaza una combinación, el ajuste anterior se conserva. Para desactivar el teclado, pulsa **Quitar**. Para el ratón selecciona **Desactivado**. Guarda los cambios.
+
+### Mostrar la bandeja de Windows en el dock
+
+Activa **Ajustes → Indicadores → Bandeja**. Debajo de los accesos aparecen los iconos de las aplicaciones en segundo plano que GrowthDock puede detectar. Un clic intenta abrir la aplicación y el clic derecho muestra su menú si está disponible. La flecha permite consultar los iconos ocultos de Windows.
+
+![Vista previa de la bandeja debajo del dock con aplicaciones de ejemplo](assets/bandeja.png)
+
+A la derecha de esos iconos tienes accesos a red, sonido, Bluetooth, ajustes rápidos, notificaciones y escritorio. Puedes conservar la barra de tareas de Windows visible a la vez.
 
 ### Combinar los indicadores con los iconos
 
@@ -41,7 +53,7 @@ Abre **Ajustes de GrowthDock**. En **Posición en pantalla** elige abajo, arriba
 - **Personalizar la apariencia**. Ajusta el tamaño de los iconos, la ampliación al pasar el cursor, la opacidad, los reflejos y los temas de color e iconos.
 - **Usar la barra de tareas de Windows**. Puedes ocultarla desde los ajustes. Para recuperarla, abre el menú de GrowthDock en la bandeja y selecciona **Restaurar barra de Windows (Emergencia)**. Al salir normalmente, GrowthDock intenta recuperar la preferencia anterior.
 - **Consultar el equipo**. Activa el reloj, los indicadores de CPU, GPU, RAM y discos, el clima o el plan de energía. La disponibilidad de las métricas depende del equipo.
-- **Trabajar con servidores locales**. Revisa los puertos TCP en escucha, abre o copia la URL local y detén un proceso. Comprueba el PID antes de detenerlo, porque la acción finaliza todo el proceso.
+- **Terminales y servidores locales**. Fija Windows Terminal o PowerShell al dock. Activa **Indicadores → Puertos / Dev** para mostrar el contador de terminales. Revisa los puertos TCP en escucha, abre o copia la URL local y detén un proceso. Comprueba el PID antes de detenerlo, porque la acción finaliza todo el proceso.
 - **Revisar el uso de IA**. Abre el monitor desde el dock para consultar las ventanas de consumo, el porcentaje utilizado y el tiempo hasta el próximo reinicio. Los contadores dependen de los datos que exponga cada herramienta. Reiniciar un contador local no modifica la cuota de una cuenta.
 
 ## Cambiar de sesión

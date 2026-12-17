@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>GrowthDock — Dock de código abierto para Windows</title>
-  <meta name="description" content="Agrupa ventanas y accesos directos en un dock para Windows 10 y 11. Explora los temas de GrowthDock, consulta el monitor de IA y descarga el instalador para x64.">
+  <title>GrowthDock — Dock para Windows hecho en Rust</title>
+  <meta name="description" content="Dock de código abierto hecho en Rust para Windows 10 y 11. Agrupa ventanas, integra la bandeja de Windows y muestra el uso de IA, CPU, RAM, GPU y discos.">
   <meta name="theme-color" content="#f6f8fb">
-  <meta property="og:title" content="GrowthDock — Tus ventanas, en orden.">
-  <meta property="og:description" content="Un dock para Windows 10 y 11, gratuito y de código abierto. Hecho con Rust y Tauri.">
+  <meta property="og:title" content="GrowthDock — Un dock para Windows hecho en Rust">
+  <meta property="og:description" content="Dos filas para tus aplicaciones, la bandeja de Windows, los medidores de IA y los datos del equipo. Gratis y de código abierto.">
   <meta property="og:image" content="https://fabricioplus.github.io/growthdock/assets/obsidian.png">
   <link rel="icon" href="assets/growthdock.png">
-  <link rel="stylesheet" href="site.css">
+  <link rel="stylesheet" href="site.css?v=0.1.2">
 </head>
 <body>
   <a class="skip" href="#contenido">Saltar al contenido</a>
@@ -18,6 +18,7 @@
     <a class="brand" href="#contenido"><img src="assets/growthdock.png" alt="" width="37" height="37">GrowthDock</a>
     <nav aria-label="Principal">
       <a href="#funciones">Funciones</a>
+      <a href="#atajos">Atajos</a>
       <a href="https://github.com/fabricioplus/growthdock/blob/main/docs/guia.md">Guía de uso</a>
       <a class="repo" href="https://github.com/fabricioplus/growthdock">GitHub <span aria-hidden="true">↗</span></a>
     </nav>
@@ -25,14 +26,14 @@
   <main id="contenido">
     <section class="hero wrap" aria-labelledby="titulo">
       <p class="eyebrow">GrowthDock &nbsp; / &nbsp; Windows 10 y 11</p>
-      <h1 id="titulo">Tus ventanas, <em>en orden.</em></h1>
-      <p class="intro">Fija tus aplicaciones, cambia de proyecto y consulta el estado del equipo desde una barra flotante. Gratis y de código abierto.</p>
+      <h1 id="titulo">Un dock <em>hecho en Rust.</em></h1>
+      <p class="intro">Diseñado para ser ultrarrápido en Windows. Cambia de proyecto, consulta tu cuota de IA y accede a la bandeja del sistema sin salir del dock. Gratis y de código abierto.</p>
       <div class="actions">
-        <a class="primary" href="https://github.com/fabricioplus/growthdock/releases/download/v0.1.0/GrowthDock_0.1.0_x64-setup.exe">
+        <a class="primary" href="https://github.com/fabricioplus/growthdock/releases/download/v0.1.2/GrowthDock_0.1.2_x64-setup.exe">
           <svg width="18" height="18" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true"><path d="M0 0h9v9H0zm11 0h9v9h-9zM0 11h9v9H0zm11 0h9v9h-9z"/></svg>
           Descargar para Windows
         </a>
-        <a class="version" href="https://github.com/fabricioplus/growthdock/releases/tag/v0.1.0">v0.1.0 · x64 <span aria-hidden="true">↗</span></a>
+        <a class="version" href="https://github.com/fabricioplus/growthdock/releases/tag/v0.1.2">v0.1.2 · x64 · 1,6 MiB <span aria-hidden="true">↗</span></a>
       </div>
       <fieldset class="showcase">
         <legend class="sr">Selecciona el tema de la vista previa</legend>
@@ -52,20 +53,25 @@
     </section>
 
     <section class="features wrap" id="funciones" aria-labelledby="tus-apps">
-      <p class="eyebrow">El escritorio</p>
-      <h2 id="tus-apps">Un icono, <em>varios proyectos.</em></h2>
+      <p class="eyebrow">La bandeja de Windows</p>
+      <h2 id="tus-apps">Tus apps arriba. <em>La bandeja debajo.</em></h2>
+      <p class="lead">Los iconos que sueles buscar junto al reloj de Windows tienen su propia fila. Abre una aplicación en segundo plano, silencia el sonido o muestra el escritorio sin quitar espacio a tus accesos favoritos.</p>
+      <figure class="tray">
+        <a href="assets/bandeja.png"><img src="assets/bandeja.png" alt="Ampliar la segunda fila con los iconos de aplicaciones, red, sonido, Bluetooth, ajustes, notificaciones y escritorio" width="2048" height="288" loading="lazy"></a>
+        <figcaption>Actívala en Ajustes → Indicadores → Bandeja. Vista previa con datos de ejemplo.</figcaption>
+      </figure>
       <div class="columns">
         <article>
-          <h3>Elige por el título</h3>
-          <p>Si trabajas con varias ventanas de Windsurf o Antigravity, pasa el puntero por su icono y selecciona el proyecto. Con cada clic en el icono avanzas a otra ventana del grupo.</p>
+          <h3>Una ventana por proyecto</h3>
+          <p>¿Tienes tres proyectos en Windsurf o Antigravity? Pasa el puntero por el icono y elige una ventana por su título. Cada clic en el icono te lleva a la siguiente.</p>
         </article>
         <article>
-          <h3>Haz sitio en tu pantalla</h3>
-          <p>Coloca el dock en cualquiera de los cuatro bordes. Arrastra carpetas y aplicaciones, ajusta el tamaño de los iconos y elige entre seis temas. La barra de Windows puede seguir visible.</p>
+          <h3>Datos del equipo y clima</h3>
+          <p>Consulta CPU, RAM, GPU y espacio en disco. Elige las unidades que te interesan, comprueba el clima de tu ciudad y cambia el plan de energía.</p>
         </article>
         <article>
-          <h3>Encuentra tu servidor local</h3>
-          <p>Abre la lista de puertos para localizar el proceso que está en escucha y visitar su dirección local. Los indicadores de CPU, RAM, GPU y discos quedan a la vista mientras trabajas.</p>
+          <h3>Terminales y puertos</h3>
+          <p>Fija tu terminal favorita. Si un servidor ocupa el puerto 3000, identifica su proceso, copia la dirección local o ábrela directamente en el navegador.</p>
         </article>
       </div>
     </section>
@@ -75,14 +81,44 @@
         <div>
           <p class="eyebrow">Monitor de IA</p>
           <h2 id="uso">¿Cuánta cuota <em>te queda?</em></h2>
-          <p>Consulta el consumo y los próximos reinicios de Codex, Claude Code y Gemini según los datos disponibles. Cada proveedor tiene su propio control de pausa.</p>
-          <p>La lectura local empieza al abrir GrowthDock. Tú decides si activas las integraciones que modifican la configuración de Claude Code o Gemini.</p>
+          <p>Alterna entre Usado y Disponible para ver el consumo de Codex, Claude Code y Gemini. Los medidores muestran el próximo reinicio y los límites que comunica cada herramienta.</p>
+          <p>La lectura local se inicia al abrir GrowthDock. Puedes pausar cada proveedor por separado y decidir si activas las integraciones de Claude Code y Gemini.</p>
           <a href="https://github.com/fabricioplus/growthdock/blob/main/docs/guia.md#datos-e-integraciones">Ver qué datos se consultan <span aria-hidden="true">↗</span></a>
         </div>
         <figure>
-          <a href="assets/monitor.png"><img src="assets/monitor.png" alt="Ampliar el monitor con el uso por proveedor y los tiempos de reinicio" width="1290" height="930" loading="lazy"></a>
+          <a href="assets/monitor.png"><img src="assets/monitor.png?v=0.1.2" alt="Ampliar el monitor con el uso por proveedor y los tiempos de reinicio" width="1290" height="930" loading="lazy"></a>
           <figcaption>Monitor de GrowthDock con datos de ejemplo</figcaption>
         </figure>
+      </div>
+    </section>
+
+    <section class="shortcuts wrap" id="atajos" aria-labelledby="raton">
+      <div class="split">
+        <div>
+          <p class="eyebrow">Nuevo en la versión 0.1.2</p>
+          <h2 id="raton">Pulsa el botón <em>que prefieras.</em></h2>
+          <p>¿Es el sexto o el séptimo? En <strong>Ajustes → Atajos</strong>, elige <strong>Detectar botón</strong> y pulsa el que quieras usar para mostrar el dock. Revisa la selección y guarda los cambios.</p>
+          <p>Los botones 6 a 8 dependen del controlador del ratón. Si solo cambia la sensibilidad, prueba a asignarle F13 en el programa del fabricante.</p>
+          <a class="text-link" href="https://github.com/fabricioplus/growthdock/blob/main/docs/guia.md#mostrar-el-dock-con-el-teclado-o-el-ratón">Configurar los atajos <span aria-hidden="true">↗</span></a>
+        </div>
+        <figure>
+          <a href="assets/raton.png"><img src="assets/raton.png" alt="Ampliar los ajustes de Atajos con el Botón 7 detectado, listo para guardar" width="1410" height="1035" loading="lazy"></a>
+          <figcaption>Ejemplo de detección de un botón adicional</figcaption>
+        </figure>
+      </div>
+      <div class="columns">
+        <article>
+          <h3>Rust y Windows</h3>
+          <p>El núcleo en Rust usa las funciones nativas de Windows para activar ventanas y registrar atajos. Windows avisa al dock cuando pulsas la combinación elegida.</p>
+        </article>
+        <article>
+          <h3>Lectura bajo demanda</h3>
+          <p>GrowthDock consulta los botones adicionales mediante DirectInput solo mientras los detecta o cuando usas uno de ellos como acceso rápido.</p>
+        </article>
+        <article>
+          <h3>Seis temas, cuatro bordes</h3>
+          <p>Mueve el dock al borde que prefieras. Haz que los medidores sigan el estilo minimalista de los iconos o conserva sus colores originales.</p>
+        </article>
       </div>
     </section>
 
@@ -94,7 +130,7 @@
         <a class="text-link" href="https://github.com/fabricioplus/growthdock/blob/main/CONTRIBUTING.md">Compilar desde el código fuente <span aria-hidden="true">↗</span></a>
       </div>
       <ol>
-        <li><strong>Descarga el instalador para x64.</strong> <a href="https://github.com/fabricioplus/growthdock/releases/download/v0.1.0/GrowthDock_0.1.0_x64-setup.exe">GrowthDock 0.1.0</a> necesita Windows 10 u 11 y WebView2. El instalador no tiene firma digital. Consulta la <a href="https://github.com/fabricioplus/growthdock/releases/tag/v0.1.0">huella SHA-256</a> para comprobarlo.</li>
+        <li><strong>Descarga el instalador para x64.</strong> <a href="https://github.com/fabricioplus/growthdock/releases/download/v0.1.2/GrowthDock_0.1.2_x64-setup.exe">GrowthDock 0.1.2</a> necesita Windows 10 u 11 y WebView2. El instalador no tiene firma digital. Consulta la <a href="https://github.com/fabricioplus/growthdock/releases/tag/v0.1.2">huella SHA-256</a> para comprobarlo.</li>
         <li><strong>Instala para tu usuario.</strong> Si ya tienes GrowthDock abierto, ciérralo desde la bandeja del sistema. Ejecuta el archivo y sigue el asistente.</li>
         <li><strong>Fija tu primera aplicación.</strong> Arrástrala al dock y abre los ajustes para elegir el borde y el tema. La <a href="https://github.com/fabricioplus/growthdock/blob/main/docs/guia.md">guía de uso</a> explica cómo recuperar la barra de Windows si decides ocultarla.</li>
       </ol>

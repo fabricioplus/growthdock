@@ -508,13 +508,20 @@
                 </div>
                 <div class="field full">
                   <label for="set-dock-mouse">Botón del ratón</label>
-                  <select id="set-dock-mouse">
-                    <option value="off">Desactivado</option>
-                    <option value="middle">Clic central · Rueda</option>
-                    <option value="back">Botón lateral 1 · Atrás</option>
-                    <option value="forward">Botón lateral 2 · Adelante</option>
-                  </select>
-                  <p class="settings-note">El botón conserva su función en otras aplicaciones. Si tu ratón tiene más botones, puedes asignarles el atajo de teclado desde su software.</p>
+                  <div class="shortcut-controls">
+                    <select id="set-dock-mouse">
+                      <option value="off">Desactivado</option>
+                      <option value="middle">Clic central · Rueda</option>
+                      <option value="back">Botón lateral 1 · Atrás</option>
+                      <option value="forward">Botón lateral 2 · Adelante</option>
+                      <option value="button6">Botón 6</option>
+                      <option value="button7">Botón 7</option>
+                      <option value="button8">Botón 8</option>
+                    </select>
+                    <button id="detect-mouse" class="btn" type="button" aria-pressed="false" aria-describedby="mouse-detection-status">Detectar botón</button>
+                  </div>
+                  <p id="mouse-detection-status" class="settings-note" role="status" hidden></p>
+                  <p class="settings-note">El botón conserva su función en otras aplicaciones. Los botones 6 a 8 dependen del controlador. Si tu ratón envía un atajo, también puedes detectarlo aquí.</p>
                 </div>
                 <div class="shortcut-summary full">
                   <span>Mostrar el dock</span>

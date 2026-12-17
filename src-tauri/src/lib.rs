@@ -6,6 +6,7 @@ mod icon_packs;
 mod icons;
 mod installed_apps;
 mod logger;
+mod mouse;
 mod power;
 mod shortcuts;
 mod system_tray;
@@ -457,6 +458,28 @@ fn get_taskbar_hidden() -> bool {
 }
 
 #[tauri::command]
+fn set_mouse_capture(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    id: u32,
+    enabled: bool,
+) -> Result<(), String> {
+    let mut pt = state
+        .passthrough
+        .lock()
+        .map_err(|_| "No se pudo acceder al dock.")?;
+    if window.label() != "dock" || (enabled && !pt.modal_open) {
+        return Err("Abre Ajustes para detectar el botón.".into());
+    }
+    if enabled {
+        pt.mouse_capture = Some(mouse::Capture::new(id));
+    } else if pt.mouse_capture.is_some_and(|capture| capture.id == id) {
+        pt.mouse_capture = None;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn update_hit_rect(
     state: State<'_, AppState>,
     rect: DockHitRect,
@@ -481,6 +504,9 @@ fn set_modal_overlay_mode(
 ) -> Result<(), String> {
     if let Ok(mut pt) = state.passthrough.lock() {
         pt.modal_open = active;
+        if !active {
+            pt.mouse_capture = None;
+        }
     }
 
     let (pos, offset, always_on_top) = state
@@ -1327,6 +1353,7 @@ pub fn run() {
             set_taskbar_hidden,
             get_taskbar_hidden,
             update_hit_rect,
+            set_mouse_capture,
             set_modal_overlay_mode,
             toggle_ai_monitor,
             hide_ai_monitor,

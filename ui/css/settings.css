@@ -171,6 +171,9 @@ body[data-theme="frosted-aero"] #settings-modal { --on-accent: #fff; }
   flex-wrap: wrap;
 }
 #settings-form .shortcut-controls select { flex: 1; min-width: 110px; }
+#settings-form #detect-mouse { min-height: 39px; color: var(--accent); border-color: var(--accent); }
+#settings-form #detect-mouse[aria-pressed="true"] { color: var(--on-accent); background: var(--accent); }
+#mouse-detection-status { padding: 8px 13px; border-left: 3px solid var(--accent); background: var(--tint); }
 .shortcut-modifiers input { position: absolute; opacity: 0; width: 1px; }
 .shortcut-modifiers span {
   display: block;

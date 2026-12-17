@@ -5,21 +5,22 @@
 <h1 align="center">GrowthDock</h1>
 
 <p align="center">
-  <strong>Un dock de código abierto para Windows 10 y 11.</strong><br>
-  Tus aplicaciones, ventanas y métricas del equipo en una barra flotante hecha con Rust y Tauri.
+  <strong>Un dock hecho en Rust y diseñado para ser ultrarrápido en Windows 10 y 11.</strong><br>
+  Tus ventanas, los medidores de IA y la bandeja de Windows en dos filas. Gratis y de código abierto.
 </p>
 
 <p align="center">
+  <a href="src-tauri/Cargo.toml"><img alt="Hecho en Rust" src="https://img.shields.io/badge/Rust-Tauri%202-243650?logo=rust&amp;logoColor=white"></a>
   <a href="https://github.com/fabricioplus/growthdock/releases/latest"><img alt="Última versión" src="https://img.shields.io/github/v/release/fabricioplus/growthdock?label=versi%C3%B3n&amp;color=0e9488"></a>
   <a href="https://github.com/fabricioplus/growthdock/actions/workflows/windows.yml"><img alt="Pruebas en Windows" src="https://github.com/fabricioplus/growthdock/actions/workflows/windows.yml/badge.svg?branch=main"></a>
   <a href="LICENSE"><img alt="Licencia GPL 3.0" src="https://img.shields.io/badge/licencia-GPL--3.0-6366cd"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/fabricioplus/growthdock/releases/download/v0.1.0/GrowthDock_0.1.0_x64-setup.exe"><strong>Descargar para Windows x64</strong></a> ·
-  <a href="https://fabricioplus.github.io/growthdock/">Ver los temas</a> ·
+  <a href="https://github.com/fabricioplus/growthdock/releases/download/v0.1.2/GrowthDock_0.1.2_x64-setup.exe"><strong>Descargar para Windows x64 · 1,6 MiB</strong></a> ·
+  <a href="https://fabricioplus.github.io/growthdock/">Explorar el dock</a> ·
   <a href="docs/guia.md">Guía de uso</a> ·
-  <a href="https://github.com/fabricioplus/growthdock/releases/tag/v0.1.0">Notas de la versión</a>
+  <a href="https://github.com/fabricioplus/growthdock/releases/tag/v0.1.2">Notas de la versión</a>
 </p>
 
 [![GrowthDock con tres ventanas de Visual Studio Code agrupadas, accesos fijados e indicadores de uso](docs/assets/obsidian.png)](https://fabricioplus.github.io/growthdock/)
@@ -28,50 +29,69 @@
 
 ## Por qué nació GrowthDock
 
-GrowthDock nació como una alternativa gratuita y de código abierto a **Nexus Dock**, **RocketDock** y el **Dock de macOS** para quienes usan Windows. Si tienes tres proyectos abiertos en el mismo editor, puedes elegir el que quieres por su nombre desde el propio dock.
+GrowthDock nació como una alternativa gratuita y de código abierto a **Nexus Dock**, **RocketDock** y el **Dock de macOS** para quienes usan Windows. Si tienes tres proyectos abiertos en el mismo editor, pasa el puntero por su icono y elige la ventana por el título. Un clic en el icono te lleva a la siguiente sesión.
 
-Pasa el puntero por un icono para ver sus ventanas. Elige una por el título o haz clic varias veces para recorrerlas. Puedes dejar la barra de tareas de Windows visible mientras pruebas dónde te resulta más cómodo colocar el dock.
+El **núcleo en Rust** usa las funciones nativas de Windows para activar ventanas y registrar atajos. Windows avisa a GrowthDock cuando pulsas la combinación elegida. La lectura de los botones adicionales con DirectInput solo se activa durante la detección o si tienes asignado uno de esos botones. La interfaz usa Tauri 2 y WebView2.
+
+## La bandeja de Windows, debajo de tus aplicaciones
+
+Los iconos que normalmente aparecen junto al reloj de Windows tienen una segunda fila en el dock. Abre una aplicación en segundo plano con un clic o usa el botón derecho para acceder a su menú cuando esté disponible. Desde esa fila también puedes abrir los ajustes de red, sonido y Bluetooth, consultar las notificaciones y mostrar el escritorio.
+
+[![Dos filas de GrowthDock con accesos, indicadores de IA, datos del equipo, terminales, clima y bandeja del sistema](docs/assets/bandeja.png)](docs/assets/bandeja.png)
+
+<p align="center"><sub>Ajustes → Indicadores → Bandeja · Vista previa con datos simulados</sub></p>
+
+## Qué puedes hacer
+
+| Función | Desde el dock |
+| --- | --- |
+| **Medidor de IA** | Alterna entre **Usado** y **Disponible** para Codex, Claude Code y Gemini. Consulta el próximo reinicio según los datos de cada herramienta. |
+| **Datos del equipo** | Revisa CPU, RAM, GPU y espacio en disco. Elige qué unidades mostrar. Las métricas disponibles dependen del equipo. |
+| **Terminales y puertos** | Fija Windows Terminal o PowerShell. Identifica el proceso que usa un puerto, abre o copia su URL local y comprueba el PID antes de detenerlo. |
+| **Clima y energía** | Consulta la temperatura de tu ciudad, el reloj y el plan de energía activo. |
+| **Ventanas agrupadas** | Cambia entre proyectos de Windsurf, Antigravity u otra aplicación sin abrir una ventana nueva. |
+| **Temas e iconos** | Elige entre seis temas y cuatro bordes de pantalla. Los indicadores pueden seguir el estilo minimalista de los iconos o conservar su diseño original. |
+| **Accesos rápidos** | Arrastra aplicaciones, carpetas y enlaces. Muestra el dock con una tecla, una combinación o un botón del ratón. |
+
+### Monitor de IA
+
+![Monitor con cuotas de ejemplo de Codex, Claude Code y Gemini y tiempos de reinicio](docs/assets/monitor.png)
+
+La lectura local se inicia de forma predeterminada. Puedes pausarla por proveedor. Las [integraciones opcionales](docs/guia.md#datos-e-integraciones) que modifican la configuración de Claude Code o Gemini requieren confirmación. Reiniciar un contador local no cambia el límite de la cuenta.
+
+### Asigna un botón sin saber su número
+
+En **Ajustes → Atajos → Detectar botón**, presiona el botón que prefieras. Comprueba la selección y pulsa **Guardar cambios**. Puedes usar el clic central, los laterales y los botones 6 a 8 cuando el controlador los comunica a Windows.
+
+<details>
+<summary>Ver un ejemplo con el botón 7 y cómo configurar un botón de DPI</summary>
+
+![Ejemplo de asignación del botón 7 en Ajustes](docs/assets/raton.png)
+
+Si el botón solo cambia la sensibilidad del ratón, prueba a asignarle `F13` en el software del fabricante y vuelve a detectarlo. GrowthDock lo registrará como [atajo de teclado](docs/guia.md#mostrar-el-dock-con-el-teclado-o-el-ratón).
+
+</details>
 
 ## Instalar en Windows
 
-1. Descarga [`GrowthDock_0.1.0_x64-setup.exe`](https://github.com/fabricioplus/growthdock/releases/download/v0.1.0/GrowthDock_0.1.0_x64-setup.exe) para **Windows 10 u 11 de 64 bits (x64)**.
+1. Descarga [`GrowthDock_0.1.2_x64-setup.exe`](https://github.com/fabricioplus/growthdock/releases/download/v0.1.2/GrowthDock_0.1.2_x64-setup.exe) para **Windows 10 u 11 de 64 bits (x64)**.
 2. Si ya usas GrowthDock, sal de la aplicación desde la bandeja del sistema. Ejecuta el instalador y sigue los pasos para tu usuario de Windows. La aplicación necesita Microsoft Edge WebView2 Runtime.
 3. Abre GrowthDock, arrastra una aplicación o carpeta al dock y entra en **Ajustes de GrowthDock** para elegir el borde y el tema.
 
 <details>
 <summary>Comprobar el instalador con SHA-256</summary>
 
-La versión 0.1.0 se distribuye sin firma digital. Abre PowerShell en la carpeta de descarga y ejecuta el siguiente comando.
+La versión 0.1.2 se distribuye sin firma digital. Abre PowerShell en la carpeta de descarga y ejecuta el siguiente comando.
 
 ```powershell
-Get-FileHash .\GrowthDock_0.1.0_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\GrowthDock_0.1.2_x64-setup.exe -Algorithm SHA256
 ```
 
 Compara el resultado con la huella publicada para esta versión. Si difiere, descarta el archivo.
 
 ```text
-046bba4f241610a8d981e2497814b92cea6cbac622bb4f8d87d84fce49b46115
+ee8c05be32651da026033ca9de6be49d89a99c9ca28df71d7c24623967ab3500
 ```
-
-</details>
-
-## Qué puedes hacer
-
-| En el dock | Cómo usarlo |
-| --- | --- |
-| **Accesos directos** | Fija aplicaciones, carpetas y enlaces. Arrastra los iconos para reordenarlos. |
-| **Ventanas agrupadas** | Elige una sesión de Antigravity, Windsurf u otra aplicación sin perder de vista las demás. |
-| **Seis temas** | Coloca el dock en cualquiera de los cuatro bordes. Ajusta la ampliación, los reflejos, la transparencia y el tamaño de los iconos. |
-| **Estado del equipo** | Consulta CPU, RAM, GPU, discos, reloj, clima y plan de energía. Las métricas disponibles dependen de tu equipo. |
-| **Servidores locales** | Identifica los puertos en uso, abre una URL local o detén su proceso. Comprueba el PID antes de detenerlo. |
-| **Uso de IA** | Consulta el consumo y los próximos reinicios de Codex, Claude Code y Gemini según los datos que facilite cada herramienta. |
-
-<details>
-<summary>Ver el monitor de IA con datos de ejemplo</summary>
-
-![Monitor de GrowthDock con las ventanas de consumo de Codex, Claude Code y Gemini](docs/assets/monitor.png)
-
-El seguimiento local se inicia de forma predeterminada. Puedes pausarlo por proveedor. Las integraciones que modifican la configuración de Claude Code o Gemini requieren confirmación. Reiniciar un contador local no cambia el límite de la cuenta.
 
 </details>
 

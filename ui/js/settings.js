@@ -1,3 +1,5 @@
+import { cancelMouseCapture, setupMouseCapture } from "./mouse-capture.js";
+
 const tabs = [...document.querySelectorAll("#settings-form [role=tab]")];
 const errorBox = document.getElementById("settings-error");
 const key = document.getElementById("set-hotkey-key");
@@ -6,6 +8,7 @@ const modifiers = [...document.querySelectorAll(".shortcut-modifiers input")];
 const preview = document.getElementById("shortcut-preview");
 
 function showPanel(tab) {
+  cancelMouseCapture();
   for (const item of tabs) {
     const selected = item === tab;
     item.setAttribute("aria-selected", String(selected));
@@ -71,7 +74,9 @@ export function setupPreferences(loadDiagnostics) {
     for (const value of keys) group.append(new Option(value === "Space" ? "Espacio" : value, value));
     key.append(group);
   }
+  setupMouseCapture({ mouse, key, modifiers, updatePreview });
   document.getElementById("clear-hotkey").addEventListener("click", () => {
+    cancelMouseCapture();
     key.value = "";
     for (const mod of modifiers) mod.checked = false;
     updatePreview();

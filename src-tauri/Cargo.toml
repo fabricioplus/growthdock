@@ -1,6 +1,6 @@
 [package]
 name = "growthdock"
-version = "0.1.1"
+version = "0.1.2"
 description = "Dock flotante para Windows con accesos directos, métricas del sistema y monitor de uso de IA"
 authors = ["fabricioplus"]
 repository = "https://github.com/fabricioplus/growthdock"
@@ -30,6 +30,7 @@ uuid = { version = "1", features = ["v4"] }
 rfd = "0.15"
 
 [target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Devices_HumanInterfaceDevice", "Win32_System_LibraryLoader"] }
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",

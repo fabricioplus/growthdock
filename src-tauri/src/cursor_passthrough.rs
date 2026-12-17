@@ -31,6 +31,7 @@ pub struct PassthroughState {
     pub auto_hide: bool,
     pub manually_hidden: bool,
     pub mouse_button: MouseTrigger,
+    pub mouse_capture: Option<crate::mouse::Capture>,
     pub auto_hide_delay_ms: u32,
     pub always_on_top: bool,
     pub modal_open: bool,
@@ -51,6 +52,7 @@ impl Default for PassthroughState {
             auto_hide: false,
             manually_hidden: false,
             mouse_button: MouseTrigger::Off,
+            mouse_capture: None,
             auto_hide_delay_ms: 1200,
             always_on_top: true,
             modal_open: false,
@@ -298,7 +300,7 @@ pub fn spawn_cursor_passthrough_loop(app: AppHandle, state: SharedPassthrough) {
         let mut hide_grace_ticks: u32 = 0;
         let mut topmost_ticks: u32 = 0;
         let mut foreground = ForegroundMode::Desktop;
-        let mut mouse_down = false;
+        let mut mouse = crate::mouse::Sampler::default();
         let mut reveal_until = std::time::Instant::now();
 
         loop {
@@ -331,9 +333,20 @@ pub fn spawn_cursor_passthrough_loop(app: AppHandle, state: SharedPassthrough) {
             if check_desktop {
                 foreground = windows_tracker::foreground_mode();
             }
-            let pressed = snapshot.mouse_button.pressed();
-            let trigger = shortcuts::take_request() || (pressed && !mouse_down);
-            mouse_down = pressed;
+            let capture = snapshot
+                .mouse_capture
+                .filter(|c| snapshot.modal_open && c.active());
+            let (clicked, detected) = mouse.sample(&window, snapshot.mouse_button, capture);
+            if let Some((id, button)) = detected {
+                if let Ok(mut pt) = state.lock() {
+                    if pt.mouse_capture.is_some_and(|c| c.id == id) {
+                        pt.mouse_capture = None;
+                        drop(pt);
+                        let _ = window.emit("mouse-button-detected", (id, button));
+                    }
+                }
+            }
+            let trigger = shortcuts::take_request() || clicked;
             let now = std::time::Instant::now();
             if trigger {
                 reveal_until = now + Duration::from_millis(2500);

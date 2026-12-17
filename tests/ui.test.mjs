@@ -1,3 +1,4 @@
+import { mappedShortcut, mouseInput } from "../ui/js/mouse-capture.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -6,7 +7,7 @@ import { accentColor, calcPct, escapeHtml, focusWindows, invokeCmd, resolveDockl
 const read = (path) => readFileSync(new URL("../" + path, import.meta.url), "utf8");
 
 test("Los identificadores del dock y el monitor corresponden al HTML", () => {
-  for (const [html, js] of [["index", "dock"], ["index", "settings"], ["ai-monitor", "ai-monitor"]]) {
+  for (const [html, js] of [["index", "dock"], ["index", "settings"], ["index", "mouse-capture"], ["ai-monitor", "ai-monitor"]]) {
     const page = read("ui/" + html + ".html");
     const ids = [...page.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
     assert.equal(new Set(ids).size, ids.length, "Identificadores duplicados en " + html);
@@ -14,6 +15,26 @@ test("Los identificadores del dock y el monitor corresponden al HTML", () => {
       assert.ok(ids.includes(id), "Falta el elemento " + id);
     }
   }
+});
+
+test("Detectar botón omite los clics principales y reconoce botones extendidos", () => {
+  assert.deepEqual(Array.from({length: 8}, (_, n) => mouseInput(n)),
+    [undefined, "middle", undefined, "back", "forward", "button6", "button7", "button8"]);
+  const page = read("ui/index.html");
+  for (const n of [1, 3, 4, 5, 6, 7]) {
+    assert.ok(page.includes(`value="${mouseInput(n)}"`));
+  }
+});
+
+test("Un botón programable puede emitir un atajo sin reservar letras al escribir", () => {
+  for (let n = 1; n <= 24; n++) {
+    assert.equal(mappedShortcut({ key: "F" + n }), n === 12 ? "" : "F" + n);
+  }
+  assert.equal(mappedShortcut({key: "Alt"}), null);
+  assert.equal(mappedShortcut({key: "F15", repeat: true}), null);
+  assert.equal(mappedShortcut({key: "a", code: "KeyA"}), "");
+  assert.equal(mappedShortcut({code: "KeyD", ctrlKey: true, altKey: true}), "Ctrl+Alt+D");
+  assert.equal(mappedShortcut({code: "Space", shiftKey: true, metaKey: true}), "Shift+Win+Space");
 });
 
 test("Cada sección de ajustes tiene su panel y un único tab activo", () => {
@@ -29,7 +50,7 @@ test("Cada sección de ajustes tiene su panel y un único tab activo", () => {
 test("Las llamadas de la interfaz están registradas en Tauri", () => {
   const handlers = read("src-tauri/src/lib.rs").match(/generate_handler!\[([^\]]+)\]/)[1];
   const commands = new Set(handlers.split(",").map((s) => s.trim()));
-  const source = read("ui/js/dock.js") + read("ui/js/ai-monitor.js") + read("ui/js/bridge.js");
+  const source = read("ui/js/mouse-capture.js") + read("ui/js/dock.js") + read("ui/js/ai-monitor.js") + read("ui/js/bridge.js");
   for (const [, cmd] of source.matchAll(/(?:invokeCmd|syncAllNow)\("([^"]+)"/g)) {
     assert.ok(commands.has(cmd), "Falta el comando " + cmd);
   }
