@@ -1,5 +1,13 @@
 // Puente IPC hacia Tauri v2 (window.__TAURI__) con fallback completo para vista previa en navegador
 
+if (typeof window !== "undefined" && window.addEventListener) {
+  const report = (line, promise) => {
+    if (isTauriEnv()) invokeCmd("report_ui_error", {line, promise}).catch(() => {});
+  };
+  window.addEventListener("error", e => report(e.lineno || 0, false));
+  window.addEventListener("unhandledrejection", () => report(0, true));
+}
+
 const STORAGE_KEY = "growthdock_preview_config_v1";
 
 const mockRunningWindows = [
@@ -258,6 +266,7 @@ function saveMock(cfg) {
 }
 
 let mockPowerTimer = null;
+const stoppedMockPids = new Set();
 let mockClaudeBridgeInstalled = false;
 let mockGeminiBridgeInstalled = false;
 let mockPowerPlans = [
@@ -544,26 +553,50 @@ export async function invokeCmd(cmd, args = {}) {
       );
       return entered && entered.trim() ? entered.trim() : null;
     }
+    case "desktop_icons":
+      if (args.hidden != null) localStorage.setItem("previewHideDesktop", String(args.hidden));
+      return localStorage.getItem("previewHideDesktop") === "true";
+    case "set_diagnostics_enabled":
     case "get_diagnostic_logs":
-    case "clear_diagnostic_logs":
+    case "clear_diagnostic_logs": {
+      if (cmd === "set_diagnostics_enabled") {
+        localStorage.setItem("previewDiagnostics", String(args.enabled));
+        if (args.enabled) localStorage.setItem("previewLog", "[INFO] [diagnostic] Registro activado");
+      }
+      if (cmd === "clear_diagnostic_logs") localStorage.setItem("previewLog", "");
       return {
-        logPath: "Vista previa navegador (sin archivo local)",
-        taskbarSummary: "Modo vista previa navegador",
-        entries: ["[00:00:00.000] [INFO] [app] Vista previa iniciada"],
+        enabled: localStorage.getItem("previewDiagnostics") === "true",
+        version: "0.1.3",
+        taskbarSummary: "Vista previa del navegador · Sin conexión con Windows",
+        entries: [localStorage.getItem("previewLog")].filter(Boolean),
       };
+    }
     case "open_logs_folder":
+      return null;
     case "get_weather":
       return {
         locationName: args.location || "Lima", provider: "Ejemplo local", tempC: 23, feelsLikeC: 24,
         humidityPct: 67, windKmh: 12, conditionCode: "partly-cloudy", conditionLabel: "Parcialmente nublado",
         isDay: true, fetchedAt: new Date().toISOString(),
       };
+    case "stop_port_group": {
+      const pids = new Set(args.endpoints.map(e => e.pid));
+      for (const p of pids) stoppedMockPids.add(p);
+      return pids.size;
+    }
     case "list_dev_ports":
-      return [3000, 8080].map((port, i) => ({
-        port, pid: 8000 + i, isDev: true, processName: i ? "python.exe" : "node.exe",
-        parentName: i ? "Windsurf" : "Visual Studio Code", localAddr: "127.0.0.1", protocol: "TCP",
-        url: "http://127.0.0.1:" + port,
-      }));
+      return [
+        [3000, 8010, 8010, "node.exe", "Next.js · GrowthDock", "Windsurf"],
+        [3001, 8012, 8010, "node.exe", "API local", "Windsurf"],
+        [5173, 8005, 8005, "node.exe", "Vite · Portafolio", "VS Code"],
+        [5432, 8015, 8015, "postgres.exe", null, null, "PostgreSQL"],
+        [11005, 8111, 8111, "example.exe", null, null, "Servicio de ejemplo"],
+      ].filter(([,pid]) => !stoppedMockPids.has(pid) && (args.includeAll || pid !== 8111))
+       .map(([port, pid, groupPid, processName, commandHint, parentName, serviceName]) => ({
+          port, pid, groupPid, processName, commandHint, parentName, serviceName, startedAt: String(pid),
+          canStop: !serviceName, isDev: pid !== 8111, localAddr: "127.0.0.1", protocol: "TCP",
+          url: "http://localhost:" + port,
+       }));
     case "list_system_tray_items":
       return {
         networkOnline: true,

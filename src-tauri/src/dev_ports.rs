@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DevPortEntry {
     pub port: u16,
@@ -14,6 +14,10 @@ pub struct DevPortEntry {
     pub command_hint: Option<String>,
     pub is_dev: bool,
     pub url: String,
+    pub service_name: Option<String>,
+    pub group_pid: u32,
+    pub started_at: String,
+    pub can_stop: bool,
 }
 
 const SYSTEM_PROCESS_EXCLUSIONS: &[&str] = &[
@@ -297,7 +301,7 @@ fn query_process_command_line(pid: u32) -> Option<String> {
     }
 }
 
-fn summarize_command_hint(raw_cmd: &str, exe_name: &str) -> Option<String> {
+fn summarize_command_hint(raw_cmd: &str, _exe_name: &str) -> Option<String> {
     let trimmed = raw_cmd.trim();
     if trimmed.is_empty() {
         return None;
@@ -342,48 +346,22 @@ fn summarize_command_hint(raw_cmd: &str, exe_name: &str) -> Option<String> {
         None
     };
 
-    // Buscar un fragmento legible de ruta de proyecto si existe (ej. "...\MiProyecto\node_modules\...")
-    let project = trimmed.split_whitespace().find_map(|tok| {
-        let clean = tok.trim_matches('"').trim_matches('\'');
-        let lower_tok = clean.to_ascii_lowercase();
-        if let Some(idx) = lower_tok.find("\\node_modules\\") {
-            let before = &clean[..idx];
-            return before
-                .rsplit(['\\', '/'])
-                .next()
-                .filter(|s| !s.is_empty())
-                .map(|s| s.to_string());
-        }
-        None
-    });
+    // Mostrar únicamente la carpeta del proyecto y el framework, nunca argumentos ni credenciales.
+    let path = trimmed.replace('/', "\\");
+    let project = path
+        .to_ascii_lowercase()
+        .find("\\node_modules\\")
+        .and_then(|idx| {
+            let dir = path[..idx].rsplit('\\').next()?.trim_matches('"');
+            (!dir.is_empty() && dir.len() <= 80 && !dir.contains(['=', ':', '"']))
+                .then(|| dir.to_owned())
+        });
 
     match (fw, project) {
         (Some(f), Some(p)) => Some(format!("{f} · {p}")),
         (Some(f), None) => Some(f.to_string()),
         (None, Some(p)) => Some(p),
-        (None, None) => {
-            // Quitar el primer argumento si es igual al ejecutable y truncar limpio
-            let mut rest = trimmed;
-            if rest.starts_with('"') {
-                if let Some(end_q) = rest[1..].find('"') {
-                    rest = rest[end_q + 2..].trim();
-                }
-            } else if let Some(sp) = rest.find(' ') {
-                let first = &rest[..sp];
-                if first
-                    .to_ascii_lowercase()
-                    .ends_with(&exe_name.to_ascii_lowercase())
-                {
-                    rest = rest[sp + 1..].trim();
-                }
-            }
-            if rest.is_empty() {
-                None
-            } else {
-                let compact: String = rest.chars().take(72).collect();
-                Some(compact)
-            }
-        }
+        (None, None) => None,
     }
 }
 
@@ -500,7 +478,7 @@ fn resolve_ide_or_parent(
 }
 
 #[cfg(windows)]
-pub fn list_listening_ports(include_all: bool) -> Vec<DevPortEntry> {
+pub fn list_listening_ports(include_all: bool, details: bool) -> Vec<DevPortEntry> {
     use std::ffi::c_void;
 
     const AF_INET: u32 = 2;
@@ -732,16 +710,21 @@ pub fn list_listening_ports(include_all: bool) -> Vec<DevPortEntry> {
             command_hint,
             is_dev,
             url,
+            group_pid: pid,
+            ..Default::default()
         });
     }
 
+    if details {
+        crate::port_groups::enrich(&mut entries, &proc_map);
+    }
     // Ordenar: primero los procesos Dev activos, y luego por puerto ascendente
     entries.sort_by(|a, b| b.is_dev.cmp(&a.is_dev).then_with(|| a.port.cmp(&b.port)));
     entries
 }
 
 #[cfg(not(windows))]
-pub fn list_listening_ports(_include_all: bool) -> Vec<DevPortEntry> {
+pub fn list_listening_ports(_include_all: bool, _details: bool) -> Vec<DevPortEntry> {
     Vec::new()
 }
 
@@ -779,4 +762,21 @@ pub fn kill_port_process(pid: u32) -> Result<(), String> {
 #[cfg(not(windows))]
 pub fn kill_port_process(_pid: u32) -> Result<(), String> {
     Err("Solo disponible en Windows".to_string())
+}
+
+#[cfg(test)]
+mod hint_tests {
+    use super::*;
+    #[test]
+    fn hides_arguments_and_keeps_project_spaces() {
+        assert_eq!(
+            summarize_command_hint(
+                r#"node "D:\Apps\Mi Proyecto\node_modules\vite\bin.js" --secret=abc"#,
+                "node.exe"
+            )
+            .as_deref(),
+            Some("Vite · Mi Proyecto")
+        );
+        assert_eq!(summarize_command_hint("node --token=abc", "node.exe"), None);
+    }
 }

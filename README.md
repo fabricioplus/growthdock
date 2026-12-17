@@ -6,26 +6,39 @@
 
 <p align="center">
   <strong>Un dock hecho en Rust y diseñado para ser ultrarrápido en Windows 10 y 11.</strong><br>
-  Tus ventanas, los medidores de IA y la bandeja de Windows en dos filas. Gratis y de código abierto.
+  Tus ventanas, los medidores de IA y la bandeja de Windows en dos filas. Gratis y de código abierto.<br>
+  Desarrollado por <strong><a href="https://github.com/fabricioplus">Fabricio Sánchez</a></strong> en colaboración con <a href="https://growthlab.pe/">GrowthLab</a>.
 </p>
 
 <p align="center">
   <a href="src-tauri/Cargo.toml"><img alt="Hecho en Rust" src="https://img.shields.io/badge/Rust-Tauri%202-243650?logo=rust&amp;logoColor=white"></a>
   <a href="https://github.com/fabricioplus/growthdock/releases/latest"><img alt="Última versión" src="https://img.shields.io/github/v/release/fabricioplus/growthdock?label=versi%C3%B3n&amp;color=0e9488"></a>
   <a href="https://github.com/fabricioplus/growthdock/actions/workflows/windows.yml"><img alt="Pruebas en Windows" src="https://github.com/fabricioplus/growthdock/actions/workflows/windows.yml/badge.svg?branch=main"></a>
+  <a href="https://ko-fi.com/L3Q421O7ZW"><img alt="Apoyar a Fabricio en Ko-fi" src="https://img.shields.io/badge/Ko--fi-Apoyar-cc4d5c?logo=kofi&amp;logoColor=white"></a>
   <a href="LICENSE"><img alt="Licencia GPL 3.0" src="https://img.shields.io/badge/licencia-GPL--3.0-6366cd"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/fabricioplus/growthdock/releases/download/v0.1.2/GrowthDock_0.1.2_x64-setup.exe"><strong>Descargar para Windows x64 · 1,6 MiB</strong></a> ·
+  <a href="https://github.com/fabricioplus/growthdock/releases/download/v0.1.3/GrowthDock_0.1.3_x64-setup.exe"><strong>Descargar para Windows x64 · 1,6 MiB</strong></a> ·
   <a href="https://fabricioplus.github.io/growthdock/">Explorar el dock</a> ·
   <a href="docs/guia.md">Guía de uso</a> ·
-  <a href="https://github.com/fabricioplus/growthdock/releases/tag/v0.1.2">Notas de la versión</a>
+  <a href="https://github.com/fabricioplus/growthdock/releases/tag/v0.1.3">Notas de la versión</a>
 </p>
 
 [![GrowthDock con tres ventanas de Visual Studio Code agrupadas, accesos fijados e indicadores de uso](docs/assets/obsidian.png)](https://fabricioplus.github.io/growthdock/)
 
 <p align="center"><sub>Tema Obsidian Glass · Vista previa con datos simulados</sub></p>
+
+## Novedades de la versión 0.1.3
+
+- **Ventanas.** Al elegir un proyecto, GrowthDock verifica que se haya restaurado y recibido el foco. Si la primera petición falla, vuelve a intentarlo con el comando de restauración de Windows.
+- **Escritorio.** En **Ajustes → Ventanas** puedes ocultar o mostrar los iconos sin mover ni eliminar archivos.
+- **Diagnóstico opcional.** Activa el registro para reproducir un problema. Puedes copiar un informe y revisarlo antes de [abrir una incidencia](https://github.com/fabricioplus/growthdock/issues/new).
+- **Terminales y servicios.** Busca un proyecto o puerto y revisa qué procesos comparten el mismo grupo. Para detenerlo, confirma la lista de puertos y procesos afectados.
+
+![Terminales y servicios con puertos agrupados por proyecto y servicios de Windows en modo de solo lectura](docs/assets/terminales.png)
+
+<p align="center"><sub>Ejemplo de dos puertos de un proyecto en Windsurf, un servidor Vite y un servicio de Windows</sub></p>
 
 ## Por qué nació GrowthDock
 
@@ -74,23 +87,23 @@ Si el botón solo cambia la sensibilidad del ratón, prueba a asignarle `F13` en
 
 ## Instalar en Windows
 
-1. Descarga [`GrowthDock_0.1.2_x64-setup.exe`](https://github.com/fabricioplus/growthdock/releases/download/v0.1.2/GrowthDock_0.1.2_x64-setup.exe) para **Windows 10 u 11 de 64 bits (x64)**.
+1. Descarga [`GrowthDock_0.1.3_x64-setup.exe`](https://github.com/fabricioplus/growthdock/releases/download/v0.1.3/GrowthDock_0.1.3_x64-setup.exe) para **Windows 10 u 11 de 64 bits (x64)**.
 2. Si ya usas GrowthDock, sal de la aplicación desde la bandeja del sistema. Ejecuta el instalador y sigue los pasos para tu usuario de Windows. La aplicación necesita Microsoft Edge WebView2 Runtime.
 3. Abre GrowthDock, arrastra una aplicación o carpeta al dock y entra en **Ajustes de GrowthDock** para elegir el borde y el tema.
 
 <details>
 <summary>Comprobar el instalador con SHA-256</summary>
 
-La versión 0.1.2 se distribuye sin firma digital. Abre PowerShell en la carpeta de descarga y ejecuta el siguiente comando.
+La versión 0.1.3 se distribuye sin firma digital. Abre PowerShell en la carpeta de descarga y ejecuta el siguiente comando.
 
 ```powershell
-Get-FileHash .\GrowthDock_0.1.2_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\GrowthDock_0.1.3_x64-setup.exe -Algorithm SHA256
 ```
 
 Compara el resultado con la huella publicada para esta versión. Si difiere, descarta el archivo.
 
 ```text
-ee8c05be32651da026033ca9de6be49d89a99c9ca28df71d7c24623967ab3500
+d39ab9e0adc52ae456347ab9e85a65eba6976dfcedba34ef4643b1e2235b26be
 ```
 
 </details>
@@ -120,6 +133,16 @@ cargo run --locked --bin growthdock
 ```
 
 Consulta la [guía para contribuir](CONTRIBUTING.md) para compilar el instalador, ejecutar las pruebas y localizar cada módulo. Si algo falla, [abre una incidencia](https://github.com/fabricioplus/growthdock/issues/new) con los pasos para reproducirlo.
+
+## Apoya a Fabricio Sánchez
+
+**[Fabricio Sánchez · @fabricioplus](https://github.com/fabricioplus)** desarrolla GrowthDock en colaboración con [GrowthLab](https://growthlab.pe/). Si el dock te resulta útil, puedes apoyar el desarrollo, compartirlo o contarme qué mejorarías.
+
+[![Invítame a un café en Ko-fi](https://img.shields.io/badge/Apoyar%20en%20Ko--fi-FF5E5B?style=for-the-badge&logo=kofi&logoColor=white)](https://ko-fi.com/L3Q421O7ZW)
+
+**Sigue a Fabricio** en [GitHub](https://github.com/fabricioplus) · [LinkedIn](https://www.linkedin.com/in/fabricioplus/) · [TikTok y Facebook](https://direct.me/fabricioplus)
+
+**GrowthLab** · [Sitio web](https://growthlab.pe/) · [Instagram](https://www.instagram.com/xgrowthlab/) · [Facebook](https://www.facebook.com/xgrowthlab) · [LinkedIn](https://www.linkedin.com/company/xgrowthlab/)
 
 ## Créditos y licencia
 

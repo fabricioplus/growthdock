@@ -1,12 +1,14 @@
 mod ai_monitor;
 mod config;
 mod cursor_passthrough;
+mod desktop;
 mod dev_ports;
 mod icon_packs;
 mod icons;
 mod installed_apps;
 mod logger;
 mod mouse;
+mod port_groups;
 mod power;
 mod shortcuts;
 mod system_tray;
@@ -450,6 +452,13 @@ fn set_taskbar_hidden(
         broadcast_config_change(&app, &cloned);
     }
     Ok(hidden)
+}
+
+#[tauri::command]
+async fn desktop_icons(hidden: Option<bool>) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || desktop::icons_hidden(hidden))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -917,8 +926,28 @@ async fn get_weather(
 }
 
 #[tauri::command]
-fn list_dev_ports(include_all: Option<bool>) -> Vec<DevPortEntry> {
-    dev_ports::list_listening_ports(include_all.unwrap_or(false))
+async fn list_dev_ports(
+    include_all: Option<bool>,
+    details: Option<bool>,
+) -> Result<Vec<DevPortEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        dev_ports::list_listening_ports(include_all.unwrap_or(false), details.unwrap_or(false))
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn stop_port_group(
+    window: WebviewWindow,
+    endpoints: Vec<port_groups::Endpoint>,
+) -> Result<usize, String> {
+    if window.label() != "dock" {
+        return Err("Acción no disponible".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || port_groups::stop(endpoints))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -967,8 +996,31 @@ async fn run_system_tray_action(action: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn set_diagnostics_enabled(enabled: bool) -> Result<DiagnosticLogsSnapshot, String> {
+    logger::set_enabled(enabled)?;
+    Ok(get_diagnostic_logs())
+}
+
+#[tauri::command]
+fn report_ui_error(window: WebviewWindow, line: u32, promise: bool) {
+    if logger::enabled() {
+        let source = if window.label() == "ai-monitor" {
+            "monitor"
+        } else {
+            "dock"
+        };
+        logger::error(
+            "diagnostic",
+            format!("Error de interfaz, vista={source}, línea={line}, promesa={promise}"),
+        );
+    }
+}
+
+#[tauri::command]
 fn get_diagnostic_logs() -> DiagnosticLogsSnapshot {
     DiagnosticLogsSnapshot {
+        enabled: logger::enabled(),
+        version: env!("CARGO_PKG_VERSION").to_owned(),
         log_path: logger::log_file_path().to_string_lossy().to_string(),
         taskbar_summary: taskbar::diagnostic_summary(),
         entries: logger::get_entries(),
@@ -1296,6 +1348,7 @@ pub fn run() {
 
     let _taskbar_guard = taskbar::TaskbarGuard;
 
+    logger::init();
     let initial_cfg = match config::load_config() {
         Ok(cfg) => cfg,
         Err(message) => {
@@ -1351,6 +1404,7 @@ pub fn run() {
             get_system_metrics,
             list_available_disks,
             set_taskbar_hidden,
+            desktop_icons,
             get_taskbar_hidden,
             update_hit_rect,
             set_mouse_capture,
@@ -1379,11 +1433,14 @@ pub fn run() {
             set_power_plan,
             get_weather,
             list_dev_ports,
+            stop_port_group,
             kill_dev_port,
             list_system_tray_items,
             activate_tray_app,
             interact_tray_app,
             run_system_tray_action,
+            set_diagnostics_enabled,
+            report_ui_error,
             get_diagnostic_logs,
             clear_diagnostic_logs,
             open_logs_folder,
@@ -1467,6 +1524,7 @@ pub fn run() {
     app.run(|_app_handle, event| {
         if let RunEvent::Exit = event {
             taskbar::restore_taskbar_if_hidden();
+            logger::shutdown();
         }
     });
 }

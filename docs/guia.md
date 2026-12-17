@@ -1,8 +1,8 @@
 # Guía de GrowthDock
 
-[Volver al README](../README.md) · [Descargar para Windows x64](https://github.com/fabricioplus/growthdock/releases/download/v0.1.2/GrowthDock_0.1.2_x64-setup.exe)
+[Volver al README](../README.md) · [Descargar para Windows x64](https://github.com/fabricioplus/growthdock/releases/download/v0.1.3/GrowthDock_0.1.3_x64-setup.exe)
 
-## Ajustes de GrowthDock 0.1.2
+## Ajustes de GrowthDock 0.1.3
 
 | Sección de Ajustes | Para qué sirve |
 | --- | --- |
@@ -10,7 +10,7 @@
 | **Ventanas** | Configura la agrupación, el indicador de ejecución, la visibilidad, la barra de Windows y el retardo de ocultación. |
 | **Atajos** | Asigna un atajo de teclado, un botón del ratón o ambos para mostrar el dock. |
 | **Indicadores** | Activa el monitor de IA y los sensores. Elige los discos y la ubicación del clima. |
-| **Diagnóstico** | Consulta los eventos de Windows, la barra y las integraciones. Revisa los datos personales antes de compartirlos. |
+| **Diagnóstico** | Activa el registro local de fallos de interfaz, cierres inesperados y cambios de foco. Revisa el informe antes de compartirlo. |
 
 ### Mostrar el dock con el teclado o el ratón
 
@@ -47,6 +47,23 @@ Pulsa el indicador de IA para abrir el monitor. Alterna entre **Usado** y **Disp
 
 Abre **Ajustes de GrowthDock**. En **Posición en pantalla** elige abajo, arriba, izquierda o derecha. En **Tema visual** puedes elegir Obsidian Glass, los dos modos minimalistas, Nexus Dark, Frosted Aero o Cyber Neon. Ajusta la separación del borde si el dock se superpone con la barra de Windows.
 
+### Ocultar o mostrar los iconos del escritorio
+
+En **Ajustes → Ventanas → Iconos del escritorio** pulsa **Ocultar iconos** o **Mostrar iconos**. El cambio se aplica de inmediato en el Explorador de Windows y no se deshace al cancelar el formulario. Puedes revertirlo aunque GrowthDock esté cerrado con un clic derecho en el escritorio, en **Ver → Mostrar iconos del escritorio**. Los archivos y accesos directos se conservan.
+
+![Ajustes de visibilidad del escritorio en modo de demostración](assets/escritorio.png)
+
+### Terminales y servicios
+
+Abre **Terminales** en el dock. Si no aparece, activa **Ajustes → Indicadores → Puertos / Dev**. La vista **Desarrollo** muestra servidores de desarrollo detectados. **Todos** añade otros puertos TCP en escucha, salvo procesos de sistema excluidos.
+
+![Ejemplo de puertos agrupados por proyecto y servicio](assets/terminales.png)
+
+- Busca por puerto, nombre, editor, servicio o PID. El nombre de proyecto y el framework aparecen cuando se pueden inferir. Si faltan, usa el ejecutable y el PID para reconocerlos.
+- Cada grupo contiene puertos de un mismo proceso o procesos de desarrollo que comparten un antecesor compatible. Compartir editor por sí solo no agrupa proyectos. Buscar un puerto conserva el resto del grupo a la vista.
+- **Copiar** copia la URL de localhost. **Abrir** intenta acceder por HTTP. Algunos servicios, como bases de datos, necesitan su propio cliente.
+- **Detener grupo** cierra los procesos indicados, incluidas todas sus conexiones. Guarda tu trabajo y comprueba los PID antes de confirmar. GrowthDock comprueba de nuevo la identidad de los procesos y sus puertos. Si la lista cambió, usa **Actualizar**. Los servicios administrados por Windows y los procesos sin identificación suficiente quedan en modo de solo lectura.
+
 ## Qué puedes hacer
 
 - **Organizar ventanas**. Arrastra aplicaciones y carpetas al dock, fija accesos, agrupa ventanas de la misma aplicación y elige en qué borde de la pantalla se muestra.
@@ -61,6 +78,16 @@ Abre **Ajustes de GrowthDock**. En **Posición en pantalla** elige abajo, arriba
 Si tienes dos proyectos abiertos en Windsurf o Antigravity, usa el modo de ventanas apiladas. Pasa el puntero por el icono del editor y busca el título del proyecto. Haz clic en la fila para traer esa ventana al frente. La **×** de la derecha cierra la ventana. También puedes hacer clic varias veces en el icono para recorrer el grupo.
 
 Si una sesión no responde, comprueba primero que la ventana todavía aparece en `Alt + Tab`. Si el problema se repite, [abre una incidencia](https://github.com/fabricioplus/growthdock/issues/new) con la versión de Windows, el editor y los pasos que seguiste. Omite las rutas personales de los títulos.
+
+### Informar de un error o cierre inesperado
+
+1. En **Ajustes → Diagnóstico** activa el registro local. Viene desactivado y el cambio es inmediato. Queda activo entre reinicios hasta que lo desactives.
+2. Reproduce el fallo. Si GrowthDock se cierra, vuelve a abrirlo. Una marca de sesión permite reconocer un cierre anormal, incluido un cierre forzado.
+3. Pulsa **Actualizar** y revisa el informe. Incluye la versión, el estado de la barra, la pantalla y los eventos técnicos de activación, interfaz o fallo. **Copiar informe** excluye las rutas, títulos de ventana y datos de cuenta. El archivo local de la carpeta puede contener más detalles.
+4. **Informar en GitHub** abre un formulario vacío. Pega únicamente el contenido que quieras hacer público y describe qué esperabas. GrowthDock no sube los registros.
+5. Apaga el registro cuando termines. **Limpiar** borra los eventos del archivo local y de la vista.
+
+![Panel de diagnóstico con datos de ejemplo](assets/diagnostico.png)
 
 ## Datos e integraciones
 

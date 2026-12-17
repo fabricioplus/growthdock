@@ -208,3 +208,22 @@ body[data-theme="frosted-aero"] #settings-modal { --on-accent: #fff; }
   .settings-actions { padding: 8px; }
   #settings-modal .modal-footer .btn { padding-inline: 8px; }
 }
+#settings-modal .modal-header { gap: 13px; flex-wrap: wrap; }
+#dock-version, .project-links { font: 400 13px/21px var(--font-sans, "Segoe UI", sans-serif); color: var(--text-secondary); }
+#dock-version { margin-left: 5px; font-variant-numeric: tabular-nums; }
+.project-links { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.project-links button { color: inherit; font: inherit; background: transparent; border: 1px solid transparent; border-radius: 8px; padding: 4px 6px; cursor: pointer; }
+.project-links .support { border-color: var(--hairline); padding-inline: 10px; }
+.project-links button:hover { color: var(--text-primary); background: var(--wash); }
+.project-links button:focus-visible { outline: 2px solid var(--accent); }
+#settings-form .desktop-setting { background: var(--wash); }
+#settings-form #desktop-help { margin: 0; }
+#settings-form .diagnostic-switch { margin: 13px 0 8px; }
+#settings-form .diag-logs-view { height: 155px; max-height: 28vh; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+#settings-form .diag-logs-actions { flex-wrap: wrap; gap: 5px; }
+#settings-form .diag-logs-header span { color: var(--text-secondary); max-width: 43ch; }
+#settings-form .diag-status-line { overflow-wrap: anywhere; user-select: text; }
+@media (max-width: 710px) {
+  .project-links { order: 3; width: 100%; flex-wrap: wrap; gap: 5px; }
+  .project-links button { padding-inline: 4px; }
+}

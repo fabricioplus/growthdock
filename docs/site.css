@@ -111,10 +111,12 @@ h3 { font-size: 1.34rem; letter-spacing: -.035em; margin-bottom: .55rem; }
 figure a { display: block; }
 figure img { border-radius: 1.2rem; box-shadow: 0 18px 38px #05091660; }
 .lead { margin: 1.35rem 0 2rem; max-width: 70ch; font-size: 1.12rem; }
-.tray img, .shortcuts img { box-shadow: 0 14px 40px -18px #0d284780; }
-.tray figcaption, .shortcuts figcaption { color: var(--body); }
+.services img, .tray img, .shortcuts img { box-shadow: 0 14px 40px -18px #0d284780; }
+.services figcaption, .tray figcaption, .shortcuts figcaption { color: var(--body); }
 .shortcuts .columns { margin-top: clamp(2rem, 5vw, 4.5rem); }
-.start { border-top: 1px solid var(--line); }
+.services { padding-block: clamp(4rem, 8vw, 7rem); }
+.services, .start { border-top: 1px solid var(--line); }
+footer, footer nav { flex-wrap: wrap; }
 .start a, .text-link { color: var(--blue); }
 .start a:hover, .text-link:hover { color: var(--ink); }
 ol { padding: 0; margin: 0; list-style: none; counter-reset: step; }
@@ -127,7 +129,7 @@ footer { border-top: 1px solid var(--line); padding-block: 2rem; color: var(--bo
   .columns, .split, .start { grid-template-columns: 1fr; }
   .features h2, .start h2, .split h2 { max-width: 15ch; }
   .split p:not(.eyebrow), .start p:not(.eyebrow) { max-width: none; }
-  footer { flex-wrap: wrap; }
+  .services figure { order: 2; }
 }
 @media (max-width: 580px) {
   header { padding-block: 1rem; }

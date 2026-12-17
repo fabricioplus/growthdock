@@ -1,3 +1,4 @@
+import { portGroups } from "../ui/js/ports.js";
 import { mappedShortcut, mouseInput } from "../ui/js/mouse-capture.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -7,7 +8,7 @@ import { accentColor, calcPct, escapeHtml, focusWindows, invokeCmd, resolveDockl
 const read = (path) => readFileSync(new URL("../" + path, import.meta.url), "utf8");
 
 test("Los identificadores del dock y el monitor corresponden al HTML", () => {
-  for (const [html, js] of [["index", "dock"], ["index", "settings"], ["index", "mouse-capture"], ["ai-monitor", "ai-monitor"]]) {
+  for (const [html, js] of [["index", "dock"], ["index", "support"], ["index", "ports"], ["index", "settings"], ["index", "mouse-capture"], ["ai-monitor", "ai-monitor"]]) {
     const page = read("ui/" + html + ".html");
     const ids = [...page.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
     assert.equal(new Set(ids).size, ids.length, "Identificadores duplicados en " + html);
@@ -50,7 +51,7 @@ test("Cada sección de ajustes tiene su panel y un único tab activo", () => {
 test("Las llamadas de la interfaz están registradas en Tauri", () => {
   const handlers = read("src-tauri/src/lib.rs").match(/generate_handler!\[([^\]]+)\]/)[1];
   const commands = new Set(handlers.split(",").map((s) => s.trim()));
-  const source = read("ui/js/mouse-capture.js") + read("ui/js/dock.js") + read("ui/js/ai-monitor.js") + read("ui/js/bridge.js");
+  const source = read("ui/js/support.js") + read("ui/js/ports.js") + read("ui/js/mouse-capture.js") + read("ui/js/dock.js") + read("ui/js/ai-monitor.js") + read("ui/js/bridge.js");
   for (const [, cmd] of source.matchAll(/(?:invokeCmd|syncAllNow)\("([^"]+)"/g)) {
     assert.ok(commands.has(cmd), "Falta el comando " + cmd);
   }
@@ -141,4 +142,38 @@ test("El selector simulado restaura y recorre varias sesiones sin alternar solo 
   await focusWindows([chosen], true);
   assert.equal(chosen.isMinimized, true);
   await assert.rejects(focusWindows([{ ...chosen, pid: 0 }]), /ya no está disponible/);
+});
+
+test("Buscar por puerto mantiene el grupo completo sin mezclar los otros proyectos del editor", () => {
+  const entries = [
+    {pid: 1, groupPid: 1, port: 3000, isDev: true, parentName: "Windsurf"},
+    {pid: 2, groupPid: 1, port: 3001, isDev: true, parentName: "Windsurf"},
+    {pid: 3, groupPid: 3, port: 3002, isDev: true, parentName: "Windsurf"},
+    {pid: 4, port: 3333, isDev: false, serviceName: "Servicio local"},
+  ];
+  assert.deepEqual(portGroups(entries, false, "3001"), [entries.slice(0,2)]);
+  assert.equal(portGroups(entries, false, "Windsurf").length, 2);
+  assert.equal(portGroups(entries, false, "servicio").length, 0);
+  assert.deepEqual(portGroups(entries, true, "SERVICIO"), [[entries[3]]]);
+});
+
+test("El diagnóstico se activa a petición, se puede limpiar y se mantiene separado del escritorio", async () => {
+  const storage = new Map();
+  globalThis.window = {};
+  globalThis.localStorage = {getItem: k => storage.get(k), setItem: (k,v) => storage.set(k,v)};
+  assert.equal((await invokeCmd("get_diagnostic_logs")).enabled, false);
+  assert.equal((await invokeCmd("set_diagnostics_enabled", {enabled:true})).enabled, true);
+  assert.equal((await invokeCmd("clear_diagnostic_logs")).entries.length, 0);
+  assert.equal(await invokeCmd("desktop_icons", {hidden:true}), true);
+  assert.equal(await invokeCmd("desktop_icons", {hidden:null}), true);
+  assert.equal(await invokeCmd("desktop_icons", {hidden:false}), false);
+  assert.equal((await invokeCmd("get_diagnostic_logs")).enabled, true);
+  assert.equal((await invokeCmd("set_diagnostics_enabled", {enabled:false})).enabled, false);
+});
+
+test("La versión y el enlace de apoyo corresponden al proyecto", () => {
+  const config = JSON.parse(read("src-tauri/tauri.conf.json"));
+  assert.ok(read("ui/js/support.js").includes("https://ko-fi.com/L3Q421O7ZW"));
+  assert.match(read("ui/js/support.js"), /app\.getVersion\(\)/);
+  assert.ok(read("ui/js/support.js").includes(config.version));
 });

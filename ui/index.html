@@ -305,7 +305,12 @@
     <div id="settings-modal" aria-label="Ajustes de GrowthDock" class="modal-backdrop" role="dialog" aria-modal="true">
       <div class="modal-card">
         <div class="modal-header">
-          <h2 class="modal-title">Ajustes de GrowthDock</h2>
+          <h2 class="modal-title">Ajustes de GrowthDock <span id="dock-version"></span></h2>
+          <nav class="project-links" aria-label="Proyecto">
+            <button type="button" data-project-link="author" title="Fabricio Sánchez en GitHub">@fabricioplus</button>
+            <button type="button" data-project-link="source" title="Código de GrowthDock en GitHub">GitHub ↗</button>
+            <button type="button" data-project-link="kofi" class="support"><span aria-hidden="true">♡</span> Apoyar en Ko-fi</button>
+          </nav>
           <button class="btn btn-xs" id="close-settings">Cerrar</button>
         </div>
 
@@ -486,6 +491,12 @@
                   <span>Ocultar barra de tareas de Windows</span>
                   <input id="set-hide-taskbar" type="checkbox" />
                 </label>
+                <div class="shortcut-summary full desktop-setting">
+                  <div><strong>Iconos del escritorio</strong>
+                    <p id="desktop-help" class="settings-note">Mostrar u ocultar sin borrar archivos. El cambio es inmediato.</p>
+                  </div>
+                  <button id="desktop-icons" class="btn" type="button" disabled>Consultar</button>
+                </div>
               </div>
             </section>
             <section id="panel-shortcuts" role="tabpanel" aria-labelledby="tab-shortcuts" hidden>
@@ -699,20 +710,29 @@
             </section>
             <section id="panel-diagnostics" role="tabpanel" aria-labelledby="tab-diagnostics" hidden>
               <h3>Diagnóstico</h3>
-              <p class="settings-note">Consulta los eventos recientes y el estado de la barra de tareas.</p>
+              <p class="settings-note">Activa el registro, reproduce el problema y vuelve aquí. Si la aplicación se cierra de forma inesperada, abre el panel al reiniciarla.</p>
+              <label class="toggle-row diagnostic-switch">
+                <span>Registrar errores y cambios de foco en este equipo</span>
+                <input id="diagnostics-enabled" type="checkbox" disabled />
+              </label>
+              <p class="settings-note" id="diagnostics-hint" role="status"></p>
               <div class="settings-grid">
                 <div class="field diag-logs-section" style="grid-column: 1 / -1">
                   <div class="diag-logs-header">
-                    <label>Eventos recientes</label>
+                    <strong>Informe para compartir</strong>
                     <div class="diag-logs-actions">
                       <button type="button" id="btn-refresh-logs" class="btn btn-xs">↻ Actualizar</button>
-                      <button type="button" id="btn-copy-logs" class="btn btn-xs">Copiar</button>
+                      <button type="button" id="btn-copy-logs" class="btn btn-xs">Copiar informe</button>
                       <button type="button" id="btn-open-logs-dir" class="btn btn-xs">Carpeta</button>
                       <button type="button" id="btn-clear-logs" class="btn btn-xs">Limpiar</button>
                     </div>
                   </div>
                   <div id="diag-taskbar-status" class="diag-status-line">Cargando estado…</div>
-                  <pre id="diag-logs-view" class="diag-logs-view">Sin registros aún.</pre>
+                  <pre id="diag-logs-view" tabindex="0" class="diag-logs-view">Sin registros aún.</pre>
+                  <div class="diag-logs-header">
+                    <span>Revisa el informe antes de pegarlo. No se envía automáticamente.</span>
+                    <button type="button" class="btn btn-xs" data-project-link="issue">Informar en GitHub ↗</button>
+                  </div>
                 </div>
               </div>
             </section>
@@ -1015,11 +1035,11 @@
     </div>
 
     <!-- Modal de Puertos y Servidores Dev Activos -->
-    <div id="dev-ports-modal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div id="dev-ports-modal" class="modal-backdrop" aria-labelledby="ports-heading" role="dialog" aria-modal="true">
       <div class="modal-card dev-ports-modal-card">
         <div class="modal-header">
           <div class="dev-ports-modal-title-wrap">
-            <h2 class="modal-title">Puertos y Servidores Locales</h2>
+            <h2 class="modal-title" id="ports-heading">Terminales y servicios</h2>
             <span id="dev-ports-modal-badge" class="dev-ports-badge">0 activos</span>
           </div>
           <div class="weather-modal-head-actions">
@@ -1030,19 +1050,29 @@
 
         <div class="dev-ports-toolbar">
           <div class="dev-ports-filter-tabs" role="tablist">
-            <button type="button" id="tab-ports-dev" class="dev-filter-btn active" role="tab">Apps Dev</button>
-            <button type="button" id="tab-ports-all" class="dev-filter-btn" role="tab">Todos los puertos</button>
+            <button type="button" id="tab-ports-dev" class="dev-filter-btn active" role="tab">Desarrollo</button>
+            <button type="button" id="tab-ports-all" class="dev-filter-btn" role="tab">Todos</button>
           </div>
           <input
             id="dev-ports-search"
             class="dev-ports-search"
             type="text"
-            placeholder="Filtrar por puerto, Windsurf, node, proyecto..."
+            aria-label="Buscar puertos" placeholder="Proyecto, servicio, PID o puerto"
             autocomplete="off"
           />
         </div>
 
         <div id="dev-ports-list" class="dev-ports-list"></div>
+        <div id="ports-message" role="status"></div>
+        <dialog id="stop-confirm" aria-labelledby="stop-title">
+          <h3 id="stop-title">Detener grupo</h3>
+          <p id="stop-details"></p>
+          <p>Se cerrarán estos procesos y sus conexiones. Podrías perder trabajo sin guardar.</p>
+          <form method="dialog">
+            <button type="submit" class="btn" autofocus value="cancel">Cancelar</button>
+            <button type="submit" class="btn btn-danger" value="stop">Detener</button>
+          </form>
+        </dialog>
       </div>
     </div>
 

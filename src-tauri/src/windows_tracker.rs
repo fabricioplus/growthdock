@@ -524,16 +524,25 @@ fn activation_error(minimized: bool, accepted: bool) -> &'static str {
     }
 }
 
+const RESTORE_RETRY_MS: u64 = 180;
+
+fn needs_restore_fallback(queued: bool, elapsed_ms: u64, tried: bool, minimized: bool) -> bool {
+    minimized && !tried && (!queued || elapsed_ms >= RESTORE_RETRY_MS)
+}
+
 #[cfg(windows)]
 pub fn focus_window(mut windows: Vec<WindowTarget>, toggle: bool) -> Result<(), String> {
+    use std::sync::atomic::AtomicU64;
     use std::time::{Duration, Instant};
-    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::Foundation::{GetLastError, SetLastError, HWND};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetAncestor, GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowThreadProcessId,
-        IsIconic, IsWindow, IsWindowVisible, SetForegroundWindow, ShowWindowAsync, GA_ROOTOWNER,
-        GWL_STYLE, GW_ENABLEDPOPUP, SW_MINIMIZE, SW_RESTORE, WS_DISABLED,
+        IsIconic, IsWindow, IsWindowVisible, PostMessageW, SetForegroundWindow, ShowWindowAsync,
+        GA_ROOTOWNER, GWL_STYLE, GW_ENABLEDPOPUP, SC_MINIMIZE, SC_RESTORE, SW_MINIMIZE, SW_RESTORE,
+        WM_SYSCOMMAND, WS_DISABLED,
     };
 
+    static GENERATION: AtomicU64 = AtomicU64::new(0);
     let single_toggle = toggle && windows.len() == 1;
     let valid = |w: &WindowTarget| unsafe {
         let hwnd = w.hwnd as HWND;
@@ -547,7 +556,11 @@ pub fn focus_window(mut windows: Vec<WindowTarget>, toggle: bool) -> Result<(), 
             && !is_window_cloaked(hwnd)
     };
     windows.retain(valid);
-
+    let Some(first) = windows.first() else {
+        crate::logger::warn("focus", "Destino no válido en el escritorio actual");
+        return Err("La sesión ya no está disponible en este escritorio.".into());
+    };
+    let request = GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
     unsafe {
         let fg = GetForegroundWindow();
         let mut fg_pid = 0;
@@ -559,12 +572,18 @@ pub fn focus_window(mut windows: Vec<WindowTarget>, toggle: bool) -> Result<(), 
         } else {
             fg as isize
         };
-        let selected = select_session(&windows, active)
-            .ok_or("La sesión ya no está disponible en este escritorio.")?;
+        let selected = select_session(&windows, active).unwrap_or(*first);
         let hwnd = selected.hwnd as HWND;
         let action = window_action(single_toggle, selected.hwnd == active, IsIconic(hwnd) != 0);
         if action == WindowAction::Minimize {
-            if ShowWindowAsync(hwnd, SW_MINIMIZE) == 0 {
+            if ShowWindowAsync(hwnd, SW_MINIMIZE) == 0
+                && IsIconic(hwnd) == 0
+                && PostMessageW(hwnd, WM_SYSCOMMAND, SC_MINIMIZE as usize, 0) == 0
+            {
+                crate::logger::warn(
+                    "focus",
+                    format!("Minimizar falló, código={}", GetLastError()),
+                );
                 return Err("Windows no pudo minimizar la ventana.".into());
             }
             let _ = LAST_EXTERNAL_FOREGROUND.compare_exchange(
@@ -576,74 +595,102 @@ pub fn focus_window(mut windows: Vec<WindowTarget>, toggle: bool) -> Result<(), 
             return Ok(());
         }
 
-        // Un editor ocupado puede tardar en procesar la restauración. No acoplar
-        // su cola de mensajes a la del dock ni cambiar el tamaño de una ventana maximizada.
-        if action == WindowAction::Restore && ShowWindowAsync(hwnd, SW_RESTORE) == 0 {
-            return Err("Windows no pudo restaurar la sesión.".into());
-        }
-        // Restaurar una ventana de Electron y darle el foco son operaciones distintas.
-        // Iniciar el plazo de confirmación cuando deja de estar minimizada.
-        let restore_until = Instant::now() + Duration::from_millis(1200);
-        let mut requested_at = None;
+        let start = Instant::now();
+        let mut restore_error = 0;
+        let queued = if action == WindowAction::Restore {
+            SetLastError(0);
+            let ok = ShowWindowAsync(hwnd, SW_RESTORE) != 0;
+            if !ok {
+                restore_error = GetLastError();
+            }
+            ok
+        } else {
+            true
+        };
+        let mut fallback = false;
+        let mut post_error = 0;
+        let mut ready = None;
         let mut attempts = 0;
         let mut accepted = false;
+        // El clic permite solicitar el foco de inmediato, incluso si la ventana está
+        // minimizada. La respuesta de la API no sustituye la comprobación del estado.
         loop {
+            if GENERATION.load(Ordering::Relaxed) != request {
+                return Ok(());
+            }
+            if !valid(&selected) {
+                crate::logger::warn("focus", "La ventana cambió de propietario o desapareció");
+                return Err("La ventana se cerró o cambió de escritorio.".into());
+            }
             let now = Instant::now();
+            let elapsed = now.duration_since(start).as_millis() as u64;
             let current = GetForegroundWindow();
             let minimized = IsIconic(hwnd) != 0;
             let disabled = GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_DISABLED != 0;
-            if !minimized {
-                // Una ventana auxiliar de Electron puede compartir propietario. Solo un
-                // diálogo visible que bloquea la ventana elegida puede representar su foco.
-                let target = if disabled {
-                    let popup = GetWindow(hwnd, GW_ENABLEDPOPUP);
-                    if popup.is_null()
-                        || popup == hwnd
-                        || GetAncestor(popup, GA_ROOTOWNER) != hwnd
-                        || IsWindowVisible(popup) == 0
-                        || is_window_cloaked(popup)
-                    {
-                        return Err("La sesión está bloqueada por un diálogo pendiente.".into());
-                    }
-                    popup
-                } else {
-                    hwnd
-                };
-                if current == target {
-                    if !valid(&selected) {
-                        return Err("La sesión cambió durante la activación.".into());
-                    }
-                    LAST_EXTERNAL_FOREGROUND.store(selected.hwnd, Ordering::Relaxed);
-                    return Ok(());
-                }
-                // Reintentar como máximo una vez si el foco sigue donde comenzó.
-                // No recuperarlo si el usuario ya pasó a una tercera ventana.
-                let first = *requested_at.get_or_insert(now);
-                if attempts == 0
-                    || (attempts == 1
-                        && current == fg
-                        && now.duration_since(first) >= Duration::from_millis(90))
+            let target = if disabled {
+                let popup = GetWindow(hwnd, GW_ENABLEDPOPUP);
+                if popup.is_null()
+                    || popup == hwnd
+                    || GetAncestor(popup, GA_ROOTOWNER) != hwnd
+                    || IsWindowVisible(popup) == 0
+                    || is_window_cloaked(popup)
                 {
-                    if !valid(&selected) {
-                        return Err("La sesión se cerró antes de poder activarla.".into());
-                    }
-                    attempts += 1;
-                    accepted |= SetForegroundWindow(target) != 0;
+                    crate::logger::warn("focus", "Diálogo de sesión no disponible");
+                    return Err("La sesión está bloqueada por un diálogo pendiente.".into());
                 }
+                popup
+            } else {
+                hwnd
+            };
+            if current == target && !minimized {
+                LAST_EXTERNAL_FOREGROUND.store(selected.hwnd, Ordering::Relaxed);
+                if crate::logger::enabled() {
+                    crate::logger::info("focus", format!("Confirmada {action:?}, ms={elapsed}, alternativa={fallback}, error_inicial={restore_error}, intentos={attempts}"));
+                }
+                return Ok(());
             }
-            let expired = requested_at.map_or(now >= restore_until, |first| {
-                now.duration_since(first) >= Duration::from_millis(500)
-            });
-            if expired {
-                let message = activation_error(minimized, accepted);
-                crate::logger::warn(
-                    "windows",
-                    format!(
-                        "Activación sin confirmar: hwnd={}, pid={}, acción={action:?}, intentos={attempts}, aceptada={accepted}, minimizada={minimized}, bloqueada={disabled}, foco={}",
-                        selected.hwnd, selected.owner_pid, current as isize
-                    ),
-                );
-                return Err(message.into());
+
+            // Nunca devolver el foco a la fuerza después de un nuevo clic del usuario.
+            let mut current_pid = 0;
+            if !current.is_null() {
+                GetWindowThreadProcessId(current, &mut current_pid);
+            }
+            let still_ours = current == fg
+                || current.is_null()
+                || current == hwnd
+                || current == target
+                || current_pid == std::process::id()
+                || (current as isize == active && fg_pid == std::process::id());
+            if still_ours && needs_restore_fallback(queued, elapsed, fallback, minimized) {
+                fallback = true;
+                SetLastError(0);
+                let posted = PostMessageW(hwnd, WM_SYSCOMMAND, SC_RESTORE as usize, 0) != 0;
+                if !posted {
+                    post_error = GetLastError();
+                }
+                crate::logger::info("focus", format!("Restauración alternativa, inicial={queued}, error_inicial={restore_error}, enviada={posted}, error_envío={post_error}"));
+            }
+            let just_ready = !minimized && ready.is_none();
+            if just_ready {
+                ready = Some(now);
+            }
+            let focus_wait = ready.map(|t| now.duration_since(t)).unwrap_or_default();
+            if still_ours
+                && current != target
+                && (attempts == 0
+                    || just_ready
+                    || (!minimized && attempts < 3 && focus_wait >= Duration::from_millis(120)))
+            {
+                attempts += 1;
+                accepted |= SetForegroundWindow(target) != 0;
+            }
+            if elapsed >= 2050 || (!minimized && focus_wait >= Duration::from_millis(550)) {
+                crate::logger::warn("focus", format!(
+                    "Sin confirmar {action:?}, ms={elapsed}, inicial={queued}, error_inicial={restore_error}, alternativa={fallback}, error_envío={post_error}, intentos={attempts}, foco_aceptado={accepted}, minimizada={minimized}, diálogo={disabled}, cambió_foco={}", !still_ours));
+                if minimized && post_error == 5 {
+                    return Err("Windows denegó el acceso. Comprueba si la otra aplicación se ejecuta como administrador.".into());
+                }
+                return Err(activation_error(minimized, accepted).into());
             }
             std::thread::sleep(Duration::from_millis(15));
         }
@@ -1111,6 +1158,15 @@ mod tests {
         assert_eq!(select_session(&[selected], 30), Some(selected));
         assert_eq!(select_session(&[selected], 20), Some(selected));
         assert_eq!(select_session(&[], 20), None);
+    }
+
+    #[test]
+    fn restore_retries_only_while_minimized_and_once() {
+        assert!(needs_restore_fallback(false, 0, false, true));
+        assert!(!needs_restore_fallback(false, 0, false, false));
+        assert!(!needs_restore_fallback(true, 179, false, true));
+        assert!(needs_restore_fallback(true, 180, false, true));
+        assert!(!needs_restore_fallback(true, 190, true, true));
     }
 
     #[test]

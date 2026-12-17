@@ -1,3 +1,5 @@
+import { renderPorts } from "./ports.js";
+import { setupSupport, setupDiagnostics } from "./support.js";
 import { cancelMouseCapture } from "./mouse-capture.js";
 import { openPreferences, setupPreferences, shortcutSettings, showSettingsError } from "./settings.js";
 import {
@@ -2446,21 +2448,6 @@ async function openSettingsModal() {
   els.settingsModal.classList.add("open");
 }
 
-async function loadDiagnosticLogs() {
-  try {
-    const snap = await invokeCmd("get_diagnostic_logs");
-    if (!snap) return;
-    els.diagTaskbarStatus.textContent = snap.taskbarSummary || "Estado no disponible";
-    els.diagTaskbarStatus.title = snap.logPath || "";
-    const lines = Array.isArray(snap.entries) ? snap.entries : [];
-    els.diagLogsView.textContent =
-      lines.length > 0 ? lines.join("\n") : `Sin eventos registrados aún.\nArchivo: ${snap.logPath || ""}`;
-    els.diagLogsView.scrollTop = els.diagLogsView.scrollHeight;
-  } catch (err) {
-    els.diagLogsView.textContent = `Error cargando logs: ${err}`;
-  }
-}
-
 async function closeSettingsModal(wasSaved = false) {
   cancelMouseCapture();
   if (wasSaved !== true && state.config?.settings) {
@@ -2888,143 +2875,25 @@ function renderDevPortsDocklet() {
 }
 
 function renderDevPortsModal() {
-  if (!els.devPortsList) return;
-  const q = (state.devPortsQuery || "").trim().toLowerCase();
-  const list = (state.devPorts || []).filter((p) => {
-    if (!state.devPortsIncludeAll && !p.isDev) return false;
-    if (!q) return true;
-    return (
-      String(p.port).includes(q) ||
-      (p.processName || "").toLowerCase().includes(q) ||
-      (p.parentName || "").toLowerCase().includes(q) ||
-      (p.commandHint || "").toLowerCase().includes(q) ||
-      String(p.pid).includes(q)
-    );
-  });
-
-  els.devPortsModalBadge.textContent = `${list.length} ${list.length === 1 ? "activo" : "activos"}`;
-  els.tabPortsDev.classList.toggle("active", !state.devPortsIncludeAll);
-  els.tabPortsAll.classList.toggle("active", state.devPortsIncludeAll);
-
-  const frag = document.createDocumentFragment();
-  if (list.length === 0) {
-    const empty = document.createElement("div");
-    empty.className = "dev-ports-empty";
-    empty.textContent = state.devPortsIncludeAll
-      ? "No hay puertos TCP en escucha que coincidan con el filtro."
-      : "No se detectan servidores dev activos (npm run dev, Vite, Next.js, Python, etc.).";
-    frag.appendChild(empty);
-    els.devPortsList.replaceChildren(frag);
-    return;
-  }
-
-  for (const item of list) {
-    const row = document.createElement("div");
-    row.className = `dev-port-row${item.isDev ? " is-dev" : ""}`;
-
-    const left = document.createElement("div");
-    left.className = "dev-port-left";
-
-    const portChip = document.createElement("span");
-    portChip.className = "dev-port-chip";
-    portChip.textContent = `:${item.port}`;
-
-    const meta = document.createElement("div");
-    meta.className = "dev-port-meta";
-
-    const titleLine = document.createElement("div");
-    titleLine.className = "dev-port-title-line";
-
-    const proc = document.createElement("span");
-    proc.className = "dev-port-proc";
-    proc.textContent = item.commandHint || item.processName;
-    titleLine.appendChild(proc);
-
-    if (item.parentName) {
-      const ide = document.createElement("span");
-      ide.className = "dev-port-ide-tag";
-      ide.textContent = item.parentName;
-      titleLine.appendChild(ide);
-    }
-
-    const sub = document.createElement("div");
-    sub.className = "dev-port-sub";
-    sub.textContent = `${item.processName} · PID ${item.pid} · ${item.localAddr} (${item.protocol})`;
-    sub.title = item.exePath || item.url;
-
-    meta.append(titleLine, sub);
-    left.append(portChip, meta);
-
-    const actions = document.createElement("div");
-    actions.className = "dev-port-actions";
-
-    const openBtn = document.createElement("button");
-    openBtn.type = "button";
-    openBtn.className = "btn btn-xs";
-    openBtn.textContent = "🌐 Abrir";
-    openBtn.title = `Abrir ${item.url}`;
-    openBtn.addEventListener("click", async () => {
-      try {
-        await invokeCmd("launch_dock_item", { target: item.url, args: null });
-      } catch (err) {
-        showToast(String(err));
-      }
-    });
-
-    const copyBtn = document.createElement("button");
-    copyBtn.type = "button";
-    copyBtn.className = "btn btn-xs";
-    copyBtn.textContent = "📋";
-    copyBtn.title = `Copiar ${item.url}`;
-    copyBtn.addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(item.url);
-        showToast(`Copiado: ${item.url}`);
-      } catch {
-        showToast(item.url);
-      }
-    });
-
-    const killBtn = document.createElement("button");
-    killBtn.type = "button";
-    killBtn.className = "btn btn-danger btn-xs";
-    killBtn.textContent = "⏹ Detener";
-    killBtn.title = `Detener proceso PID ${item.pid} (${item.processName})`;
-    killBtn.addEventListener("click", async () => {
-      killBtn.disabled = true;
-      try {
-        await invokeCmd("kill_dev_port", { pid: item.pid });
-        showToast(`Proceso :${item.port} (${item.processName}) detenido`);
-        setTimeout(() => refreshDevPorts(state.devPortsIncludeAll), 220);
-      } catch (err) {
-        killBtn.disabled = false;
-        showToast(String(err));
-      }
-    });
-
-    actions.append(openBtn, copyBtn, killBtn);
-    row.append(left, actions);
-    frag.appendChild(row);
-  }
-
-  els.devPortsList.replaceChildren(frag);
+  renderPorts(els, state, refreshDevPorts, showToast);
 }
 
+let portRequest = 0;
 async function refreshDevPorts(includeAll = false) {
-  if (state.config?.settings?.showDevPortsDocklet === false && !els.devPortsModal.classList.contains("open")) {
-    return;
-  }
+  const details = els.devPortsModal.classList.contains("open");
+  if (state.config?.settings?.showDevPortsDocklet === false && !details) return;
+  const serial = ++portRequest;
   try {
-    const list = await invokeCmd("list_dev_ports", { includeAll });
-    if (Array.isArray(list)) {
-      state.devPorts = list;
-      renderDevPortsDocklet();
-      if (els.devPortsModal.classList.contains("open")) {
-        renderDevPortsModal();
-      }
+    const list = await invokeCmd("list_dev_ports", {includeAll, details});
+    if (serial !== portRequest || !Array.isArray(list)) return;
+    state.devPorts = list;
+    renderDevPortsDocklet();
+    if (details) renderDevPortsModal();
+  } catch (error) {
+    if (details && serial === portRequest) {
+      document.getElementById("ports-message").textContent = String(error);
+      els.devPortsList.replaceChildren();
     }
-  } catch {
-    // ignorar en caso transitorio
   }
 }
 
@@ -3032,13 +2901,15 @@ async function openDevPortsModal() {
   closeSessionsPopover();
   state.devPortsQuery = "";
   if (els.devPortsSearch) els.devPortsSearch.value = "";
-  await refreshDevPorts(state.devPortsIncludeAll);
-  renderDevPortsModal();
   await setModalOverlay(true);
   els.devPortsModal.classList.add("open");
+  document.getElementById("ports-message").textContent = "";
+  els.devPortsList.textContent = "Consultando puertos…";
+  await refreshDevPorts(state.devPortsIncludeAll);
 }
 
 async function closeDevPortsModal() {
+  ++portRequest;
   els.devPortsModal.classList.remove("open");
   await setModalOverlay(false);
 }
@@ -3374,7 +3245,7 @@ function updateHwBar(valEl, fillEl, pct) {
 }
 
 async function pollSystemAndWindows(forceRender = false) {
-  const showPorts = state.config?.settings?.showDevPortsDocklet !== false;
+  const showPorts = state.config?.settings?.showDevPortsDocklet !== false && !els.devPortsModal.classList.contains("open");
   const wantTray =
     state.config?.settings?.showSystemTrayBar !== false &&
     state.trayPollCounter % 2 === 0;
@@ -3455,7 +3326,8 @@ async function pollSystemAndWindows(forceRender = false) {
 
 // ==================== INICIALIZACIÓN Y EVENTOS ====================
 async function init() {
-  setupPreferences(loadDiagnosticLogs);
+  setupSupport(showToast);
+  setupPreferences(setupDiagnostics(els, showToast));
   state.config = await invokeCmd("get_app_config");
   await loadLocalIconPack();
   applySettingsToDom(state.config.settings);
@@ -3545,12 +3417,10 @@ async function init() {
   els.tabPortsDev.addEventListener("click", async () => {
     state.devPortsIncludeAll = false;
     await refreshDevPorts(false);
-    renderDevPortsModal();
   });
   els.tabPortsAll.addEventListener("click", async () => {
     state.devPortsIncludeAll = true;
     await refreshDevPorts(true);
-    renderDevPortsModal();
   });
   els.devPortsSearch.addEventListener("input", (ev) => {
     state.devPortsQuery = ev.target.value;
@@ -3758,36 +3628,6 @@ async function init() {
 
   document.getElementById("btn-refresh-plans").addEventListener("click", loadPowerPlans);
   document.getElementById("btn-refresh-disks").addEventListener("click", loadAvailableDisks);
-  document.getElementById("btn-refresh-logs").addEventListener("click", loadDiagnosticLogs);
-  document.getElementById("btn-copy-logs").addEventListener("click", async () => {
-    const text = `=== Estado ===\n${els.diagTaskbarStatus.textContent}\n\n=== Logs ===\n${els.diagLogsView.textContent}`;
-    try {
-      await navigator.clipboard.writeText(text);
-      showToast("Logs copiados al portapapeles");
-    } catch {
-      showToast("No se pudo copiar; selecciona el texto manualmente");
-    }
-  });
-  document.getElementById("btn-open-logs-dir").addEventListener("click", async () => {
-    try {
-      await invokeCmd("open_logs_folder");
-    } catch (err) {
-      showToast(String(err));
-    }
-  });
-  document.getElementById("btn-clear-logs").addEventListener("click", async () => {
-    try {
-      const snap = await invokeCmd("clear_diagnostic_logs");
-      if (snap) {
-        els.diagTaskbarStatus.textContent = snap.taskbarSummary || "";
-        els.diagLogsView.textContent = (snap.entries || []).join("\n");
-      }
-      showToast("Logs limpiados");
-    } catch (err) {
-      showToast(String(err));
-    }
-  });
-
   // Hover persistente sobre el popover de sesiones activas
   els.sessionsPopover.addEventListener("pointerenter", cancelPopoverHide);
   els.sessionsPopover.addEventListener("pointerleave", () => schedulePopoverHide(180));
@@ -4145,7 +3985,7 @@ async function init() {
     if (ev.target === els.devPortsModal) closeDevPortsModal();
   });
   document.addEventListener("keydown", (ev) => {
-    if (ev.key !== "Escape") return;
+    if (ev.key !== "Escape" || document.getElementById("stop-confirm").open) return;
     if (state.contextMenuOpen) closeContextMenu();
     else if (state.popover.open) closeSessionsPopover();
     else if (els.settingsModal.classList.contains("open")) closeSettingsModal(false);
