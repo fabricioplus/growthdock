@@ -83,6 +83,14 @@ export function accentColor(value) {
   return /^#(?:[a-f\d]{3}|[a-f\d]{6})$/i.test(value) ? value : "#38bdf8";
 }
 
+// El tema de iconos tiene prioridad. Si conserva los iconos nativos,
+// un tema visual minimalista también simplifica los indicadores.
+export function resolveDockletTheme(theme, iconTheme, mode) {
+  if (mode === "original") return "original";
+  if (iconTheme && iconTheme !== "original") return iconTheme;
+  return theme === "minimal-outline" || theme === "minimal-mono" ? "minimal-white" : "original";
+}
+
 export function isTauriEnv() {
   return Boolean(window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke);
 }
@@ -93,6 +101,9 @@ function defaultMockConfig() {
     settings: {
       position: "bottom",
       theme: "obsidian-glass",
+      dockletTheme: "follow-icons",
+      dockShortcut: "",
+      dockMouseButton: "off",
       iconSize: 50,
       magnification: 1.62,
       magnificationRadius: 165,

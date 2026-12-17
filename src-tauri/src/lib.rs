@@ -7,6 +7,7 @@ mod icons;
 mod installed_apps;
 mod logger;
 mod power;
+mod shortcuts;
 mod system_tray;
 mod taskbar;
 mod weather;
@@ -38,6 +39,7 @@ pub struct AppState {
     pub config: Mutex<AppConfig>,
     pub icons: IconCache,
     pub passthrough: SharedPassthrough,
+    shortcut: Mutex<Option<shortcuts::Binding>>,
     pub installed_apps_cache: Mutex<Option<Vec<InstalledApp>>>,
     pub power_timer: SharedPowerTimer,
 }
@@ -204,14 +206,31 @@ fn save_settings(
     let taskbar_changed = cfg.settings.hide_windows_taskbar != settings.hide_windows_taskbar;
     let topmost_changed = cfg.settings.always_on_top != settings.always_on_top;
 
+    // Conservar el atajo anterior si Windows rechaza el nuevo o falla el guardado.
+    let mut binding = state
+        .shortcut
+        .lock()
+        .map_err(|_| "Error al cambiar el atajo")?;
+    let replacement = if settings.dock_shortcut != cfg.settings.dock_shortcut
+        || (!settings.dock_shortcut.is_empty() && binding.is_none())
+    {
+        Some(shortcuts::Binding::register(&settings.dock_shortcut)?)
+    } else {
+        None
+    };
     let mut updated = cfg.clone();
     updated.settings = settings.clone();
     config::save_config(&updated)?;
+    if let Some(next) = replacement {
+        *binding = next;
+    }
+    drop(binding);
     *cfg = updated;
     windows_tracker::set_gpu_sampler_enabled(settings.show_gpu_docklet);
 
     let is_modal_open = if let Ok(mut pt) = state.passthrough.lock() {
         pt.auto_hide = settings.auto_hide;
+        pt.mouse_button = settings.dock_mouse_button;
         pt.auto_hide_delay_ms = settings.auto_hide_delay_ms;
         pt.always_on_top = settings.always_on_top;
         pt.position = settings.position;
@@ -1070,12 +1089,14 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
         .tooltip("GrowthDock · Dock & Monitor de Suscripciones IA")
         .on_menu_event(|app, event| match event.id().as_ref() {
             "toggle-dock" => {
-                if let Some(win) = app.get_webview_window("dock") {
-                    let visible = win.is_visible().unwrap_or(true);
-                    if visible {
-                        let _ = win.hide();
-                    } else {
-                        let _ = win.show();
+                if let Some(state) = app.try_state::<AppState>() {
+                    if let Ok(mut pt) = state.passthrough.lock() {
+                        if pt.dock_revealed && !pt.manually_hidden && !pt.modal_open {
+                            pt.manually_hidden = true;
+                        } else {
+                            pt.manually_hidden = false;
+                            shortcuts::request_reveal();
+                        }
                     }
                 }
             }
@@ -1263,6 +1284,7 @@ pub fn run() {
 
     let initial_passthrough = Arc::new(Mutex::new(PassthroughState {
         auto_hide: initial_cfg.settings.auto_hide,
+        mouse_button: initial_cfg.settings.dock_mouse_button,
         auto_hide_delay_ms: initial_cfg.settings.auto_hide_delay_ms,
         always_on_top: initial_cfg.settings.always_on_top,
         position: initial_cfg.settings.position,
@@ -1271,7 +1293,13 @@ pub fn run() {
 
     let power_timer: SharedPowerTimer = Arc::new(Mutex::new(None));
 
+    let shortcut = shortcuts::Binding::register(&initial_cfg.settings.dock_shortcut)
+        .unwrap_or_else(|error| {
+            logger::warn("shortcut", error);
+            None
+        });
     let state = AppState {
+        shortcut: Mutex::new(shortcut),
         config: Mutex::new(initial_cfg.clone()),
         icons: IconCache::new(),
         passthrough: initial_passthrough.clone(),

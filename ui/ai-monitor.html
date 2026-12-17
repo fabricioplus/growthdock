@@ -18,8 +18,8 @@
             </svg>
           </div>
           <div class="brand-titles" data-tauri-drag-region>
-            <h1>Suscripciones IA</h1>
-            <p>Actualización automática en vivo · Codex, Claude Code y Gemini</p>
+            <h1>Consumo de IA</h1>
+            <p>Cuotas y tiempos de reinicio</p>
           </div>
         </div>
 
@@ -45,13 +45,16 @@
       <section class="summary-strip">
         <div class="summary-stats">
           <span class="summary-chip">
-            Detectadas: <strong id="sum-count">0 / 3</strong>
+            Conectadas <strong id="sum-count">0 / 3</strong>
           </span>
           <span class="summary-chip">
-            Próximo reinicio: <strong id="sum-next-reset">--</strong>
+            Próximo reinicio <strong id="sum-next-reset">--</strong>
           </span>
         </div>
-        <div id="telemetry-pills" class="telemetry-pills"></div>
+        <div class="meter-mode" role="group" aria-label="Porcentaje que muestran los medidores">
+          <button type="button" aria-pressed="true" data-meter="used">Usado</button>
+          <button type="button" aria-pressed="false" data-meter="remaining">Disponible</button>
+        </div>
       </section>
 
       <!-- Consumo y seguimiento por proveedor -->

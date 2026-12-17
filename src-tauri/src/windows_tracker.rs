@@ -9,12 +9,31 @@ pub fn set_gpu_sampler_enabled(enabled: bool) {
     GPU_SAMPLER_ENABLED.store(enabled, Ordering::Relaxed);
 }
 
-/// Detecta de forma nativa (0 subprocesos, ~0.01ms) si hay un juego en pantalla completa
-/// (exclusiva DirectX/Vulkan o Borderless Fullscreen sin bordes como Dota 2) o modo presentación.
-/// JAMÁS marca como "pantalla completa" a apps de escritorio maximizadas sin barra de título nativa
-/// (como Antigravity, VS Code, Windsurf, Brave, Discord) aunque la barra de tareas de Windows esté oculta.
-#[cfg(windows)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum ForegroundMode {
+    #[default]
+    Desktop,
+    Start,
+    Fullscreen,
+}
+
 pub fn is_fullscreen_app_active() -> bool {
+    foreground_mode() == ForegroundMode::Fullscreen
+}
+
+fn is_start_surface(name: &str) -> bool {
+    matches!(
+        name,
+        "startmenuexperiencehost.exe"
+            | "searchhost.exe"
+            | "searchapp.exe"
+            | "shellexperiencehost.exe"
+            | "searchui.exe"
+    )
+}
+
+#[cfg(windows)]
+pub fn foreground_mode() -> ForegroundMode {
     use windows_sys::Win32::Foundation::{HWND, RECT};
     use windows_sys::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
@@ -23,77 +42,64 @@ pub fn is_fullscreen_app_active() -> bool {
         GetClassNameW, GetForegroundWindow, GetWindowLongW, GetWindowRect,
         GetWindowThreadProcessId, IsZoomed, GWL_STYLE, WS_CAPTION, WS_THICKFRAME,
     };
+    use ForegroundMode::{Desktop, Fullscreen, Start};
 
     #[link(name = "shell32")]
     extern "system" {
         fn SHQueryUserNotificationState(pquns: *mut i32) -> i32;
     }
 
-    // QUNS_RUNNING_D3D_FULL_SCREEN = 3, QUNS_PRESENTATION_MODE = 4.
-    // NOTA: NO usar QUNS_BUSY (2), ya que Windows lo devuelve para cualquier app Electron/Chromium
-    // maximizada sin barra de título nativa cuando la barra de tareas de Windows está oculta.
     unsafe {
-        let mut quns: i32 = 0;
-        if SHQueryUserNotificationState(&mut quns) == 0 && (quns == 3 || quns == 4) {
-            return true;
-        }
-
         let fg: HWND = GetForegroundWindow();
         if fg.is_null() {
-            return false;
+            return Desktop;
         }
         let mut fg_pid: u32 = 0;
         GetWindowThreadProcessId(fg, &mut fg_pid);
         if fg_pid == 0 || fg_pid == std::process::id() {
-            return false;
+            return Desktop;
         }
 
-        // Una ventana maximizada normal (WS_MAXIMIZE / IsZoomed) es una app de escritorio, nunca un juego fullscreen.
-        if IsZoomed(fg) != 0 {
-            return false;
-        }
-
-        // Ignorar escritorio y barra de Windows
         let mut cls_buf = [0u16; 64];
-        let cls_len = GetClassNameW(fg, cls_buf.as_mut_ptr(), cls_buf.len() as i32);
-        if cls_len > 0 {
-            let cls = String::from_utf16_lossy(&cls_buf[..cls_len as usize]);
-            if matches!(
-                cls.as_str(),
-                "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
-            ) {
-                return false;
-            }
+        let len = GetClassNameW(fg, cls_buf.as_mut_ptr(), cls_buf.len() as i32);
+        let class = String::from_utf16_lossy(&cls_buf[..len.max(0) as usize]);
+        if matches!(
+            class.as_str(),
+            "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+        ) {
+            return Desktop;
         }
-
-        // Si tiene barra de título o borde redimensionable (WS_THICKFRAME), es una app de escritorio
-        // (Antigravity, VS Code, Windsurf, Brave, Chrome, Discord), NO un juego Borderless Fullscreen (WS_POPUP).
+        // Inicio y Buscar pueden cubrir el monitor o heredar temporalmente el estado
+        // de presentación del programa anterior. Resolverlos antes de consultar al shell.
+        let path = query_process_exe_path(fg_pid);
+        let exe = path
+            .as_deref()
+            .and_then(|p| std::path::Path::new(p).file_name())
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if is_start_surface(&exe) {
+            return Start;
+        }
+        if is_session_editor(&exe)
+            || matches!(
+                exe.as_str(),
+                "code.exe"
+                    | "code - insiders.exe"
+                    | "cursor.exe"
+                    | "explorer.exe"
+                    | "windowsterminal.exe"
+            )
+        {
+            return Desktop;
+        }
+        let mut quns = 0;
+        if SHQueryUserNotificationState(&mut quns) == 0 && matches!(quns, 3 | 4) {
+            return Fullscreen;
+        }
         let style = GetWindowLongW(fg, GWL_STYLE) as u32;
-        let has_caption = (style & WS_CAPTION) == WS_CAPTION;
-        let has_thickframe = (style & WS_THICKFRAME) != 0;
-        if has_caption || has_thickframe {
-            return false;
-        }
-
-        // Protección adicional: nunca ocultar el dock sobre IDEs / editores de código aunque usen F11 o frameless
-        if let Some(exe_path) = query_process_exe_path(fg_pid) {
-            let exe_low = std::path::Path::new(&exe_path)
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            if is_session_editor(&exe_low)
-                || matches!(
-                    exe_low.as_str(),
-                    "code.exe"
-                        | "code - insiders.exe"
-                        | "cursor.exe"
-                        | "explorer.exe"
-                        | "windowsterminal.exe"
-                )
-            {
-                return false;
-            }
+        if IsZoomed(fg) != 0 || (style & WS_CAPTION) == WS_CAPTION || (style & WS_THICKFRAME) != 0 {
+            return Desktop;
         }
 
         let mut wr = RECT {
@@ -103,29 +109,34 @@ pub fn is_fullscreen_app_active() -> bool {
             bottom: 0,
         };
         if GetWindowRect(fg, &mut wr) == 0 {
-            return false;
+            return Desktop;
         }
         let hmon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
         if hmon.is_null() {
-            return false;
+            return Desktop;
         }
         let mut mi: MONITORINFO = std::mem::zeroed();
         mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
         if GetMonitorInfoW(hmon, &mut mi) == 0 {
-            return false;
+            return Desktop;
         }
         let mr = mi.rcMonitor;
 
-        wr.left <= mr.left + 2
+        if wr.left <= mr.left + 2
             && wr.top <= mr.top + 2
             && wr.right >= mr.right - 2
             && wr.bottom >= mr.bottom - 2
+        {
+            Fullscreen
+        } else {
+            Desktop
+        }
     }
 }
 
 #[cfg(not(windows))]
-pub fn is_fullscreen_app_active() -> bool {
-    false
+pub fn foreground_mode() -> ForegroundMode {
+    ForegroundMode::Desktop
 }
 
 /// Guarda el último HWND de primer plano que NO pertenece a GrowthDock,
@@ -504,6 +515,15 @@ fn select_session(windows: &[WindowTarget], active: isize) -> Option<WindowTarge
         .copied()
 }
 
+#[cfg(any(windows, test))]
+fn activation_error(minimized: bool, accepted: bool) -> &'static str {
+    match (minimized, accepted) {
+        (true, _) => "La ventana sigue minimizada. Prueba a restaurarla con Alt+Tab.",
+        (false, false) => "Windows rechazó el cambio de foco. Prueba con Alt+Tab.",
+        (false, true) => "La ventana no conservó el foco. Comprueba si hay un diálogo abierto.",
+    }
+}
+
 #[cfg(windows)]
 pub fn focus_window(mut windows: Vec<WindowTarget>, toggle: bool) -> Result<(), String> {
     use std::time::{Duration, Instant};
@@ -561,57 +581,69 @@ pub fn focus_window(mut windows: Vec<WindowTarget>, toggle: bool) -> Result<(), 
         if action == WindowAction::Restore && ShowWindowAsync(hwnd, SW_RESTORE) == 0 {
             return Err("Windows no pudo restaurar la sesión.".into());
         }
-        let deadline = Instant::now() + Duration::from_millis(500);
+        // Restaurar una ventana de Electron y darle el foco son operaciones distintas.
+        // Iniciar el plazo de confirmación cuando deja de estar minimizada.
+        let restore_until = Instant::now() + Duration::from_millis(1200);
+        let mut requested_at = None;
         let mut attempts = 0;
-        let mut retry_at = Instant::now();
+        let mut accepted = false;
         loop {
+            let now = Instant::now();
             let current = GetForegroundWindow();
-            if IsIconic(hwnd) == 0 {
-                // Un diálogo modal del mismo propietario también es una activación válida.
-                if current == hwnd
-                    || (!current.is_null() && GetAncestor(current, GA_ROOTOWNER) == hwnd)
-                {
+            let minimized = IsIconic(hwnd) != 0;
+            let disabled = GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_DISABLED != 0;
+            if !minimized {
+                // Una ventana auxiliar de Electron puede compartir propietario. Solo un
+                // diálogo visible que bloquea la ventana elegida puede representar su foco.
+                let target = if disabled {
+                    let popup = GetWindow(hwnd, GW_ENABLEDPOPUP);
+                    if popup.is_null()
+                        || popup == hwnd
+                        || GetAncestor(popup, GA_ROOTOWNER) != hwnd
+                        || IsWindowVisible(popup) == 0
+                        || is_window_cloaked(popup)
+                    {
+                        return Err("La sesión está bloqueada por un diálogo pendiente.".into());
+                    }
+                    popup
+                } else {
+                    hwnd
+                };
+                if current == target {
+                    if !valid(&selected) {
+                        return Err("La sesión cambió durante la activación.".into());
+                    }
                     LAST_EXTERNAL_FOREGROUND.store(selected.hwnd, Ordering::Relaxed);
                     return Ok(());
                 }
-                // Un cambio de foco puede estar aún en curso al soltar el ratón.
-                // Reintentar una sola vez si Windows rechazó la petición y el foco sigue en el dock.
-                let retry = attempts == 1
-                    && Instant::now() >= retry_at
-                    && fg_pid == std::process::id()
-                    && current == fg;
-                if attempts == 0 || retry {
+                // Reintentar como máximo una vez si el foco sigue donde comenzó.
+                // No recuperarlo si el usuario ya pasó a una tercera ventana.
+                let first = *requested_at.get_or_insert(now);
+                if attempts == 0
+                    || (attempts == 1
+                        && current == fg
+                        && now.duration_since(first) >= Duration::from_millis(90))
+                {
                     if !valid(&selected) {
                         return Err("La sesión se cerró antes de poder activarla.".into());
                     }
-                    let popup = GetWindow(hwnd, GW_ENABLEDPOPUP);
-                    let target = if GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_DISABLED != 0
-                        && !popup.is_null()
-                        && IsWindowVisible(popup) != 0
-                    {
-                        popup
-                    } else {
-                        hwnd
-                    };
                     attempts += 1;
-                    if SetForegroundWindow(target) != 0 {
-                        attempts = 2;
-                        continue;
-                    }
-                    retry_at = Instant::now() + Duration::from_millis(60);
+                    accepted |= SetForegroundWindow(target) != 0;
                 }
             }
-            if Instant::now() >= deadline {
+            let expired = requested_at.map_or(now >= restore_until, |first| {
+                now.duration_since(first) >= Duration::from_millis(500)
+            });
+            if expired {
+                let message = activation_error(minimized, accepted);
                 crate::logger::warn(
                     "windows",
                     format!(
-                        "Activación sin confirmar: hwnd={}, pid={}, acción={action:?}",
-                        selected.hwnd, selected.owner_pid
+                        "Activación sin confirmar: hwnd={}, pid={}, acción={action:?}, intentos={attempts}, aceptada={accepted}, minimizada={minimized}, bloqueada={disabled}, foco={}",
+                        selected.hwnd, selected.owner_pid, current as isize
                     ),
                 );
-                return Err(
-                    "Windows no activó la sesión. Comprueba si hay un diálogo pendiente.".into(),
-                );
+                return Err(message.into());
             }
             std::thread::sleep(Duration::from_millis(15));
         }
@@ -1079,6 +1111,21 @@ mod tests {
         assert_eq!(select_session(&[selected], 30), Some(selected));
         assert_eq!(select_session(&[selected], 20), Some(selected));
         assert_eq!(select_session(&[], 20), None);
+    }
+
+    #[test]
+    fn distinguishes_restoration_from_focus_errors() {
+        assert!(activation_error(true, false).contains("minimizada"));
+        assert!(activation_error(false, false).contains("rechazó"));
+        assert!(activation_error(false, true).contains("foco"));
+    }
+
+    #[test]
+    fn windows_shell_is_not_a_fullscreen_game() {
+        assert!(is_start_surface("startmenuexperiencehost.exe"));
+        assert!(is_start_surface("searchhost.exe"));
+        assert!(!is_start_surface("windsurf.exe"));
+        assert!(!is_start_surface("game.exe"));
     }
 
     #[test]

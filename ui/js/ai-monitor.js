@@ -14,11 +14,12 @@ const state = {
   telemetryByProvider: new Map(),
   pinned: false,
   dirty: false,
+  remaining: false,
 };
 
 const els = {
   aiGrid: document.getElementById("ai-grid"),
-  telemetryPills: document.getElementById("telemetry-pills"),
+  meterModes: document.querySelectorAll("[data-meter]"),
   sumCount: document.getElementById("sum-count"),
   sumNextReset: document.getElementById("sum-next-reset"),
   btnSyncLocal: document.getElementById("btn-sync-local"),
@@ -80,48 +81,29 @@ function pickPrimaryDisplay(sub) {
 }
 
 function renderTelemetryHeader() {
-  els.telemetryPills.innerHTML = "";
-  const providers = [
-    { key: "codex", label: "Codex" },
-    { key: "claude-code", label: "Claude" },
-    { key: "gemini", label: "Gemini" },
-  ];
-
-  let connectedCount = 0;
-  for (const p of providers) {
-    const t = state.telemetryByProvider.get(p.key);
-    const ok = Boolean(t?.detected);
-    if (ok) connectedCount += 1;
-
-    const pill = document.createElement("span");
-    pill.className = `tel-pill${ok ? " detected" : ""}`;
-    pill.innerHTML = `<span class="tel-dot"></span>${p.label}`;
-    els.telemetryPills.appendChild(pill);
-  }
-  els.sumCount.textContent = `${connectedCount} / ${providers.length}`;
+  const tracked = state.subscriptions.filter((sub) => sub.autoTrackLocal !== false &&
+    state.telemetryByProvider.get(sub.provider)?.detected).length;
+  els.sumCount.textContent = `${tracked} / ${state.subscriptions.length}`;
 }
 
 function updateSummaryStrip() {
-  const subs = state.subscriptions;
-  if (subs.length === 0) {
-    els.sumNextReset.textContent = "--";
-    return;
-  }
-
   let soonest = null;
-  for (const s of subs) {
-    const picked = pickPrimaryDisplay(s);
-    const t = Date.parse(picked.main.nextResetAt);
-    if (!Number.isNaN(t) && (!soonest || t < soonest.ms)) {
-      soonest = { ms: t, name: s.name, iso: picked.main.nextResetAt };
+  for (const sub of state.subscriptions) {
+    if (sub.autoTrackLocal === false) continue;
+    for (const win of [sub.primaryWindow, sub.secondaryWindow]) {
+      const ms = Date.parse(win?.nextResetAt);
+      if (Number.isFinite(ms) && ms > Date.now() && (!soonest || ms < soonest.ms)) {
+        soonest = { ms, name: sub.name, iso: win.nextResetAt };
+      }
     }
   }
   els.sumNextReset.textContent = soonest
-    ? `${soonest.name.split(" ").pop()} · ${formatCountdown(soonest.iso)}`
-    : "--";
+    ? `${soonest.name} · ${formatCountdown(soonest.iso)}`
+    : "Sin reinicios próximos";
 }
 
 function renderCards() {
+  renderTelemetryHeader();
   els.aiGrid.innerHTML = "";
 
   for (const sub of state.subscriptions) {
@@ -131,7 +113,8 @@ function renderCards() {
     const mainPct = calcPct(mainWin);
     const threshold = sub.alertThresholdPct || 80;
     const ringColor = getStatusColor(mainPct, threshold, sub.accentColor);
-    const offset = RING_CIRC * (1 - mainPct / 100);
+    const displayedPct = state.remaining ? 100 - mainPct : mainPct;
+    const offset = RING_CIRC * (1 - displayedPct / 100);
     const telemetry = state.telemetryByProvider.get(sub.provider);
 
     const card = document.createElement("article");
@@ -144,7 +127,7 @@ function renderCards() {
     const modelChip = telemetry?.modelLatest
       ? `<span class="ai-model-chip">${escapeHtml(telemetry.modelLatest)}</span>`
       : "";
-    const isConnected = Boolean(telemetry?.detected);
+    const isConnected = sub.autoTrackLocal !== false && Boolean(telemetry?.detected);
     const statusClass = isConnected ? "sync-badge mode-exact" : "sync-badge";
     const statusLabel = sub.autoTrackLocal === false
       ? "En pausa"
@@ -161,20 +144,18 @@ function renderCards() {
     header.innerHTML = `
       <div class="ai-identity">
         <div class="ai-logo">${getProviderSvg(sub.provider)}</div>
-        <div>
-          <h3 class="ai-name">${escapeHtml(sub.name)}</h3>
-          <div class="ai-plan">${escapeHtml(sub.planName || "Suscripción activa")}${modelChip}</div>
-        </div>
+        <h3 class="ai-name">${escapeHtml(sub.name)}</h3>
+        <span class="${statusClass}"><span class="sync-dot"></span>${statusLabel}</span>
       </div>
-      <span class="${statusClass}"><span class="sync-dot"></span>${statusLabel}</span>
+      <div class="ai-plan"><span>${escapeHtml(sub.planName || "Suscripción activa")}</span>${modelChip}</div>
     `;
 
     // Medidor principal automático (se adapta a 5h / 24h / 7d según el plan real)
-    const remPct = Math.max(0, 100 - mainPct);
+    const complement = 100 - displayedPct;
     const primary = document.createElement("div");
     primary.className = "primary-meter";
     primary.innerHTML = `
-      <div class="ring-wrap">
+      <div class="ring-wrap" role="meter" aria-label="${state.remaining ? "Disponible" : "Usado"}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${displayedPct}">
         <svg class="ring-svg" viewBox="0 0 72 72">
           <circle class="ring-track" cx="36" cy="36" r="${RING_RADIUS}" />
           <circle
@@ -186,17 +167,17 @@ function renderCards() {
           />
         </svg>
         <div class="ring-center">
-          <span class="ring-pct">${mainPct}%</span>
-          <span class="ring-unit">usado</span>
+          <span class="ring-pct">${displayedPct}%</span>
+          <span class="ring-unit">${state.remaining ? "libre" : "usado"}</span>
         </div>
       </div>
       <div class="primary-info">
         <div class="window-label-row">
           <span class="window-label">${escapeHtml(mainWin.label)}</span>
-          <span class="window-raw" title="Porcentaje disponible restante">${remPct}% restante</span>
+          <span class="window-raw">${complement}% ${state.remaining ? "usado" : "disponible"}</span>
         </div>
         <div class="countdown-box">
-          <span class="countdown-caption">Restablece en</span>
+          <span class="countdown-caption">Reinicio en</span>
           <span class="countdown-value" data-countdown="${escapeHtml(sub.id)}:${picked.mainSlot}">${formatCountdown(mainWin.nextResetAt)}</span>
           <span class="countdown-eta">${formatLocalEta(mainWin.nextResetAt)}</span>
         </div>
@@ -208,19 +189,20 @@ function renderCards() {
     // Segunda ventana (solo aparece si el plan realmente tiene 2 ventanas)
     if (subWin) {
       const sPct = calcPct(subWin);
+      const secondaryPct = state.remaining ? 100 - sPct : sPct;
       const sColor = getStatusColor(sPct, threshold, sub.accentColor);
       const sec = document.createElement("div");
       sec.className = "secondary-box";
       sec.innerHTML = `
         <div class="secondary-top">
           <span><strong>${escapeHtml(subWin.label)}</strong></span>
-          <span style="font-family:var(--font-mono);font-weight:700">${sPct}%</span>
+          <span style="font-family:var(--font-mono);font-weight:700">${secondaryPct}%</span>
         </div>
         <div class="secondary-bar">
-          <div class="secondary-bar-fill" style="width:${sPct}%;background:${sColor}"></div>
+          <div class="secondary-bar-fill" style="width:${secondaryPct}%;background:${sColor}"></div>
         </div>
         <div class="secondary-bottom">
-          <span>Reinicio: <span class="secondary-timer" data-countdown="${escapeHtml(sub.id)}:${picked.subSlot}">${formatCountdown(subWin.nextResetAt)}</span></span>
+          <span>En <span class="secondary-timer" data-countdown="${escapeHtml(sub.id)}:${picked.subSlot}">${formatCountdown(subWin.nextResetAt)}</span></span>
           <span>${formatLocalEta(subWin.nextResetAt)}</span>
         </div>
       `;
@@ -294,7 +276,6 @@ function applyTelemetryList(list) {
   for (const item of list) {
     state.telemetryByProvider.set(item.provider, item);
   }
-  renderTelemetryHeader();
 }
 
 async function syncAllNow(command = "sync_ai_now", args = {}) {
@@ -383,6 +364,13 @@ async function init() {
     state.dirty = true;
   }
 
+  for (const button of els.meterModes) {
+    button.addEventListener("click", () => {
+      state.remaining = button.dataset.meter === "remaining";
+      for (const choice of els.meterModes) choice.setAttribute("aria-pressed", String(choice === button));
+      renderCards();
+    });
+  }
   els.btnSyncLocal.addEventListener("click", () => syncAllNow());
 
   els.btnPin.addEventListener("click", async () => {
@@ -438,7 +426,6 @@ async function init() {
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && state.dirty) {
       state.dirty = false;
-      renderTelemetryHeader();
       renderCards();
     }
   });

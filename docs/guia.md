@@ -2,6 +2,35 @@
 
 [Volver al README](../README.md) · [Descargar para Windows x64](https://github.com/fabricioplus/growthdock/releases/download/v0.1.0/GrowthDock_0.1.0_x64-setup.exe)
 
+## Novedades de la versión local 0.1.1
+
+El instalador público de la versión 0.1.0 conserva la interfaz anterior. Estas opciones corresponden al código de la versión 0.1.1.
+
+| Sección de Ajustes | Para qué sirve |
+| --- | --- |
+| **Apariencia** | Elige el borde, el tema, los iconos y el estilo de los indicadores. |
+| **Ventanas** | Configura la agrupación, el indicador de ejecución, la visibilidad, la barra de Windows y el retardo de ocultación. |
+| **Atajos** | Asigna un atajo de teclado, un botón del ratón o ambos para mostrar el dock. |
+| **Indicadores** | Activa el monitor de IA y los sensores. Elige los discos y la ubicación del clima. |
+| **Diagnóstico** | Consulta los eventos de Windows, la barra y las integraciones. Revisa los datos personales antes de compartirlos. |
+
+### Mostrar el dock con el teclado o el ratón
+
+1. Abre **Ajustes → Atajos**. Ambos accesos vienen desactivados.
+2. Para una sola tecla, elige una de función, por ejemplo `F8`. También puedes elegir modificadores y una tecla, como `Ctrl + Alt + D`. Las letras, números y el espacio requieren Ctrl, Alt o Win. Si Windows rechaza una combinación, elige otra. El ajuste anterior se conserva.
+3. En **Botón del ratón**, elige el clic central o uno de los dos botones laterales. El botón conserva su acción en otras aplicaciones. Para botones adicionales puedes asignar el atajo de teclado en el software del ratón.
+4. Pulsa **Guardar cambios**. El acceso muestra el dock durante al menos 2,5 segundos. Si activaste la ocultación automática, mantén el cursor sobre la barra para seguir usándola. En pantalla completa puedes invocarla temporalmente.
+
+Para desactivar el teclado, pulsa **Quitar**. Para el ratón selecciona **Desactivado**. Guarda los cambios.
+
+### Combinar los indicadores con los iconos
+
+En **Apariencia → Estilo de los indicadores del dock**, **Tema predeterminado** sigue el tema de iconos. Por ejemplo, con Nexus Dark y los iconos minimalistas oscuros, el monitor de IA, los sensores, el plan de energía, las terminales, el clima y el reloj usan la misma base clara. **Tema original** conserva los colores y el diseño de los indicadores anteriores.
+
+### Leer el consumo de IA
+
+Pulsa el indicador de IA para abrir el monitor. Alterna entre **Usado** y **Disponible** para cambiar la lectura de los medidores. El nivel de alerta sigue dependiendo del consumo. El próximo reinicio considera los dos periodos de cada proveedor con seguimiento activo. Cambiar la vista no modifica las cuotas.
+
 ## Configurar el escritorio
 
 Abre **Ajustes de GrowthDock**. En **Posición en pantalla** elige abajo, arriba, izquierda o derecha. En **Tema visual** puedes elegir Obsidian Glass, los dos modos minimalistas, Nexus Dark, Frosted Aero o Cyber Neon. Ajusta la separación del borde si el dock se superpone con la barra de Windows.

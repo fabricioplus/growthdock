@@ -263,6 +263,129 @@ body[data-theme="frosted-aero"] .icon-mono-adaptive {
   filter: grayscale(1) contrast(1.48) brightness(0.28) !important;
 }
 
+/* Indicadores del dock. No se aplican estos estilos a los paneles que abren. */
+#docklet-theme-help {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+body[data-docklet-theme="minimal-white"] {
+  --indicator-ink: #fff;
+  --indicator-muted: #d4dbe7;
+  --indicator-surface: rgba(255, 255, 255, 0.07);
+  --indicator-line: rgba(255, 255, 255, 0.24);
+  --indicator-track: rgba(255, 255, 255, 0.22);
+  --indicator-weather: grayscale(1) brightness(1.35);
+}
+
+body[data-theme="frosted-aero"][data-docklet-theme="minimal-white"] {
+  --indicator-surface: rgba(15, 23, 42, 0.82);
+}
+
+body[data-docklet-theme="minimal-dark"] {
+  --indicator-ink: #0f172a;
+  --indicator-muted: #334155;
+  --indicator-surface: rgba(248, 250, 252, 0.86);
+  --indicator-line: rgba(15, 23, 42, 0.18);
+  --indicator-track: rgba(15, 23, 42, 0.16);
+  --indicator-weather: grayscale(1) brightness(0.48);
+}
+
+body[data-docklet-theme^="minimal-"] .dock-indicator {
+  --text-primary: var(--indicator-ink);
+  --text-secondary: var(--indicator-muted);
+  --text-muted: var(--indicator-muted);
+  --ram-val-color: var(--indicator-ink);
+  --ram-label-color: var(--indicator-muted);
+  --ram-bar-color: var(--indicator-ink);
+  --ram-bar-track: var(--indicator-track);
+  --meter-glow: none;
+  --meter-ink: var(--indicator-ink);
+  background: var(--indicator-surface);
+  border-color: var(--indicator-line);
+  color: var(--indicator-ink);
+  box-shadow: 0 5px 14px rgba(0, 0, 0, 0.22);
+}
+
+body[data-docklet-theme="minimal-dark"] .dock-indicator {
+  --meter-warn: #854000;
+  --meter-crit: #a01228;
+}
+
+body[data-docklet-theme^="minimal-"] .dock-indicator:is([role="button"], button):hover {
+  border-color: var(--indicator-ink);
+}
+
+body[data-docklet-theme^="minimal-"] .dock-indicator.active {
+  outline: 2px solid var(--indicator-ink);
+  outline-offset: -4px;
+}
+
+body[data-docklet-theme^="minimal-"] :is(.ai-compact-bar, .ai-mini-bar) {
+  background: var(--indicator-track);
+}
+
+body[data-docklet-theme^="minimal-"] .ai-pill-mini:not(.alert-warn, .alert-crit) {
+  background: transparent;
+  border-color: var(--indicator-line);
+}
+
+body[data-docklet-theme="minimal-dark"] .ai-pill-mini {
+  background: transparent;
+}
+
+body[data-docklet-theme^="minimal-"] .hw-metric + .hw-metric::before {
+  background: var(--indicator-line);
+}
+
+body[data-docklet-theme^="minimal-"] .power-plan-docklet .battery-shell {
+  border-color: var(--indicator-ink);
+  background: transparent;
+}
+
+body[data-docklet-theme^="minimal-"] .power-plan-docklet :is(.battery-cap, .battery-fill),
+body[data-docklet-theme^="minimal-"] .dev-ports-docklet[data-has-active="true"] .dev-ports-dot {
+  background: var(--indicator-ink);
+  box-shadow: none;
+}
+
+body[data-docklet-theme^="minimal-"] .dev-ports-docklet[data-has-active="true"] .dev-ports-icon {
+  color: var(--indicator-ink);
+}
+
+body[data-docklet-theme^="minimal-"] .weather-icon-slot svg {
+  filter: var(--indicator-weather);
+}
+
+body[data-docklet-theme="dashboard-color"] .dock-indicator {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+body[data-docklet-theme="pixel-art"] .dock-indicator {
+  border-radius: 7px;
+  border-width: 1.5px;
+  box-shadow: 0 4px 0 rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+body[data-docklet-theme="pixel-art"] :is(.ai-compact-bar, .ai-mini-bar, .hw-bar) {
+  border-radius: 0;
+  mask-image: repeating-linear-gradient(to right, black 0 4px, transparent 4px 5px);
+}
+
+body[data-docklet-theme="neon-glow"] .dock-indicator {
+  --text-primary: #f3f6fc;
+  --text-secondary: #ccd6e7;
+  --ram-val-color: #f3f6fc;
+  --ram-label-color: #ccd6e7;
+  --ram-bar-color: var(--accent);
+  --ram-bar-track: rgba(255, 255, 255, 0.18);
+  color: var(--text-primary);
+  background: rgba(8, 12, 22, 0.86);
+  border-color: var(--accent);
+  box-shadow: 0 0 12px var(--accent-glow), inset 0 0 8px var(--accent-glow);
+}
+
 /* Dashboard Icons · Color */
 body[data-icon-theme="dashboard-color"] .dock-item-visual {
   background: rgba(255, 255, 255, 0.06);

@@ -49,7 +49,7 @@ Abre el [dock](http://127.0.0.1:8080/index.html) o el [monitor de IA](http://127
 | `src-tauri/tauri.conf.json` y `src-tauri/capabilities/` | Ventanas, permisos, política de contenido y empaquetado |
 | `src-tauri/src/main.rs` y `lib.rs` | Inicio, instancia única, comunicación con la interfaz y ciclo de vida |
 | `config.rs` y `logger.rs` | Persistencia y diagnósticos |
-| `windows_tracker.rs`, `cursor_passthrough.rs`, `taskbar.rs` y `system_tray.rs` | Ventanas, interacción con el escritorio, barra de tareas y bandeja |
+| `windows_tracker.rs`, `cursor_passthrough.rs`, `shortcuts.rs`, `taskbar.rs` y `system_tray.rs` | Ventanas, interacción con el escritorio, barra de tareas y bandeja |
 | `installed_apps.rs`, `icons.rs` e `icon_packs.rs` | Detección de aplicaciones, accesos directos y caché de iconos |
 | `ai_monitor.rs`, `dev_ports.rs`, `power.rs` y `weather.rs` | Uso de IA, puertos, energía y clima |
 | `ui/` | Dos páginas HTML, estilos y módulos JavaScript. `js/bridge.js` conecta la interfaz con Tauri o con los datos simulados |

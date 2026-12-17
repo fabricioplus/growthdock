@@ -28,6 +28,14 @@ pub enum DockTheme {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
+pub enum DockletTheme {
+    #[default]
+    FollowIcons,
+    Original,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
 pub enum WindowGroupingMode {
     /// Apila todas las ventanas de la misma app sobre un único icono (popover al pasar el cursor)
     #[default]
@@ -77,6 +85,8 @@ pub struct DockSettings {
     pub theme: DockTheme,
     #[serde(default = "default_icon_theme")]
     pub icon_theme: String,
+    #[serde(default)]
+    pub docklet_theme: DockletTheme,
     #[serde(default = "default_cyber_neon_color")]
     pub cyber_neon_color: String,
     #[serde(default = "default_icon_size")]
@@ -87,6 +97,10 @@ pub struct DockSettings {
     pub magnification_radius: f32,
     #[serde(default)]
     pub auto_hide: bool,
+    #[serde(default)]
+    pub dock_shortcut: String,
+    #[serde(default)]
+    pub dock_mouse_button: crate::shortcuts::MouseTrigger,
     #[serde(default = "default_auto_hide_delay_ms")]
     pub auto_hide_delay_ms: u32,
     #[serde(default = "default_true")]
@@ -191,11 +205,14 @@ impl Default for DockSettings {
             position: DockPosition::Bottom,
             theme: DockTheme::ObsidianGlass,
             icon_theme: default_icon_theme(),
+            docklet_theme: DockletTheme::default(),
             cyber_neon_color: default_cyber_neon_color(),
             icon_size: default_icon_size(),
             magnification: default_magnification(),
             magnification_radius: default_magnification_radius(),
             auto_hide: false,
+            dock_shortcut: String::new(),
+            dock_mouse_button: crate::shortcuts::MouseTrigger::Off,
             auto_hide_delay_ms: default_auto_hide_delay_ms(),
             always_on_top: true,
             hide_windows_taskbar: false,
@@ -608,16 +625,43 @@ mod tests {
         let path = dir.join("config.json");
         let mut cfg = load_from_path(&path, |_| panic!("Archivo nuevo")).unwrap();
         cfg.settings.icon_size = 61;
+        cfg.settings.docklet_theme = DockletTheme::Original;
+        cfg.settings.dock_shortcut = "Ctrl+Alt+D".into();
+        cfg.settings.dock_mouse_button = crate::shortcuts::MouseTrigger::Forward;
         cfg.items.clear();
         cfg.subscriptions.clear();
         save_to_path(&path, &cfg).unwrap();
         let saved = load_from_path(&path, |_| panic!("Archivo válido")).unwrap();
         assert_eq!(saved.settings.icon_size, 61);
+        assert_eq!(saved.settings.docklet_theme, DockletTheme::Original);
+        assert_eq!(saved.settings.dock_shortcut, "Ctrl+Alt+D");
+        assert_eq!(
+            saved.settings.dock_mouse_button,
+            crate::shortcuts::MouseTrigger::Forward
+        );
         assert!(saved.items.is_empty());
         assert!(saved.subscriptions.is_empty());
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
         fs::remove_file(path).unwrap();
         fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn previous_settings_follow_the_icon_theme_by_default() {
+        let mut old = serde_json::to_value(DockSettings::default()).unwrap();
+        assert_eq!(old["dockletTheme"], "follow-icons");
+        for field in ["dockletTheme", "dockShortcut", "dockMouseButton"] {
+            old.as_object_mut().unwrap().remove(field);
+        }
+        old["iconTheme"] = "minimal-dark".into();
+        let loaded: DockSettings = serde_json::from_value(old).unwrap();
+        assert_eq!(loaded.docklet_theme, DockletTheme::FollowIcons);
+        assert_eq!(loaded.icon_theme, "minimal-dark");
+        assert!(loaded.dock_shortcut.is_empty());
+        assert_eq!(
+            loaded.dock_mouse_button,
+            crate::shortcuts::MouseTrigger::Off
+        );
     }
 
     #[test]

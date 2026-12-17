@@ -1,18 +1,28 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { accentColor, calcPct, escapeHtml, focusWindows, invokeCmd } from "../ui/js/bridge.js";
+import { accentColor, calcPct, escapeHtml, focusWindows, invokeCmd, resolveDockletTheme } from "../ui/js/bridge.js";
 
 const read = (path) => readFileSync(new URL("../" + path, import.meta.url), "utf8");
 
 test("Los identificadores del dock y el monitor corresponden al HTML", () => {
-  for (const [html, js] of [["index", "dock"], ["ai-monitor", "ai-monitor"]]) {
+  for (const [html, js] of [["index", "dock"], ["index", "settings"], ["ai-monitor", "ai-monitor"]]) {
     const page = read("ui/" + html + ".html");
     const ids = [...page.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
     assert.equal(new Set(ids).size, ids.length, "Identificadores duplicados en " + html);
     for (const [, id] of read("ui/js/" + js + ".js").matchAll(/getElementById\("([^"]+)"\)/g)) {
       assert.ok(ids.includes(id), "Falta el elemento " + id);
     }
+  }
+});
+
+test("Cada sección de ajustes tiene su panel y un único tab activo", () => {
+  const html = read("ui/index.html").split('id="settings-modal"')[1].split("</form>")[0];
+  const tabs = [...html.matchAll(/id="(tab-[^"]+)" role="tab" aria-selected="(true|false)"[^>]+aria-controls="([^"]+)"/g)];
+  assert.equal(tabs.length, 5);
+  assert.equal(tabs.filter(([, , active]) => active === "true").length, 1);
+  for (const [, button, , panel] of tabs) {
+    assert.ok(html.includes(`id="${panel}" role="tabpanel" aria-labelledby="${button}"`));
   }
 });
 
@@ -60,6 +70,18 @@ test("La vista previa permite pausar, reanudar y retirar integraciones", async (
       assert.equal(telemetry.find((t) => t.provider === provider).bridgeInstalled, action === "install");
     }
   }
+});
+
+test("Los indicadores siguen los iconos elegidos y respetan el modo original", () => {
+  for (const icons of ["minimal-dark", "minimal-white", "pixel-art", "neon-glow", "dashboard-color"]) {
+    assert.equal(resolveDockletTheme("nexus-dark", icons), icons);
+    assert.equal(resolveDockletTheme("minimal-mono", icons, "original"), "original");
+  }
+  for (const theme of ["minimal-outline", "minimal-mono"]) {
+    assert.equal(resolveDockletTheme(theme, "original", "follow-icons"), "minimal-white");
+    assert.equal(resolveDockletTheme(theme, "minimal-dark", "follow-icons"), "minimal-dark");
+  }
+  assert.equal(resolveDockletTheme("obsidian-glass", "original"), "original");
 });
 
 test("Una fila pide activar su HWND y solo el icono individual puede minimizar", async (t) => {

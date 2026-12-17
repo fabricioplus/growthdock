@@ -1,8 +1,10 @@
+import { openPreferences, setupPreferences, shortcutSettings, showSettingsError } from "./settings.js";
 import {
   accentColor,
   calcPct,
   escapeHtml,
   focusWindows,
+  resolveDockletTheme,
   formatShortCountdown,
   invokeCmd,
   listenEvent,
@@ -156,6 +158,7 @@ const els = {
   setCyberNeonPicker: document.getElementById("set-cyber-neon-picker"),
   setCyberNeonHex: document.getElementById("set-cyber-neon-hex"),
   setIconTheme: document.getElementById("set-icon-theme"),
+  setDockletTheme: document.getElementById("set-docklet-theme"),
   btnSyncIconPack: document.getElementById("btn-sync-icon-pack"),
   btnOpenIconPackDir: document.getElementById("btn-open-icon-pack-dir"),
   iconPackStatus: document.getElementById("icon-pack-status"),
@@ -408,9 +411,15 @@ async function syncLocalIconPack(force = false, silent = false) {
   }
 }
 
+function applyDockletTheme(mode) {
+  const data = document.body.dataset;
+  data.dockletTheme = resolveDockletTheme(data.theme, data.iconTheme, mode);
+}
+
 function applySettingsToDom(settings) {
   document.body.dataset.theme = settings.theme || "obsidian-glass";
   document.body.dataset.iconTheme = normalizeIconTheme(settings.iconTheme || "original");
+  applyDockletTheme(settings.dockletTheme);
   applyCyberNeonColor(settings.cyberNeonColor || "#22d3ee");
   document.body.dataset.position = settings.position || "bottom";
   document.body.dataset.reflections = String(Boolean(settings.showReflections));
@@ -1231,7 +1240,9 @@ async function renderDockItems() {
     ),
   ]);
 
-  if (mySeq !== state.renderSeq) return false;
+  // Una consulta que arrancó antes del hover puede terminar con la lista abierta.
+  // Mantener su ancla hasta que el usuario elija la sesión o abandone el menú.
+  if (mySeq !== state.renderSeq || state.popover.open) return false;
 
   const pinnedFrag = document.createDocumentFragment();
   const runningFrag = document.createDocumentFragment();
@@ -1510,7 +1521,8 @@ function renderAiDocklet(force = false) {
       const resetText = compactCountdown(picked.win.nextResetAt);
       const threshold = sub.alertThresholdPct || 80;
       const color =
-        pct >= 95 ? "#f87171" : pct >= threshold ? "#fbbf24" : accentColor(sub.accentColor);
+        pct >= 95 ? "var(--meter-crit, #f87171)" : pct >= threshold ? "var(--meter-warn, #fbbf24)" :
+          `var(--meter-ink, ${accentColor(sub.accentColor)})`;
 
       const row = document.createElement("div");
       row.className = "ai-compact-row";
@@ -1523,7 +1535,7 @@ function renderAiDocklet(force = false) {
       row.title = `${sub.name} (${sub.planName || "Plan"}) · ${picked.win.label}: ${pct}% usado (${remPct}% restante) · Restablece en ${formatShortCountdown(picked.win.nextResetAt)}${secInfo}`;
 
       row.innerHTML = `
-        <span class="ai-dot" style="background:${color};box-shadow:0 0 6px ${color}"></span>
+        <span class="ai-dot" style="background:${color};box-shadow:var(--meter-glow, 0 0 6px ${color})"></span>
         <span class="ai-compact-tag">${escapeHtml(ultraShortTagForSub(sub))}</span>
         <span class="ai-compact-bar">
           <span class="ai-compact-bar-fill" style="display:block;width:${pct}%;background:${color}"></span>
@@ -1548,7 +1560,8 @@ function renderAiDocklet(force = false) {
       else if (pct >= threshold) pill.classList.add("alert-warn");
 
       const color =
-        pct >= 95 ? "#f87171" : pct >= threshold ? "#fbbf24" : accentColor(sub.accentColor);
+        pct >= 95 ? "var(--meter-crit, #f87171)" : pct >= threshold ? "var(--meter-warn, #fbbf24)" :
+          `var(--meter-ink, ${accentColor(sub.accentColor)})`;
 
       const secInfo = picked.secondary
         ? ` | ${picked.secondary.label}: ${calcPct(picked.secondary)}% usado`
@@ -1558,7 +1571,7 @@ function renderAiDocklet(force = false) {
       pill.innerHTML = `
         <div class="ai-pill-top">
           <span class="ai-pill-name">
-            <span class="ai-dot" style="background:${color};box-shadow:0 0 8px ${color}"></span>
+            <span class="ai-dot" style="background:${color};box-shadow:var(--meter-glow, 0 0 8px ${color})"></span>
             ${escapeHtml(shortLabelForSub(sub))}
           </span>
           <span class="ai-pill-pct">${pct}%</span>
@@ -2378,6 +2391,7 @@ async function openSettingsModal() {
   document.getElementById("set-position").value = s.position;
   document.getElementById("set-theme").value = s.theme;
   if (els.setIconTheme) els.setIconTheme.value = state.savedIconTheme;
+  els.setDockletTheme.value = s.dockletTheme || "follow-icons";
   updateIconPackStatusUi();
   els.cyberNeonPaletteRow.hidden = s.theme !== "cyber-neon";
   renderCyberNeonSwatches(state.savedCyberNeonColor);
@@ -2425,7 +2439,7 @@ async function openSettingsModal() {
       : ["C:"];
   els.diskSelectorRow.hidden = !(s.showDiskDocklet !== false);
   loadAvailableDisks();
-  loadDiagnosticLogs();
+  openPreferences(s);
 
   await setModalOverlay(true);
   els.settingsModal.classList.add("open");
@@ -3253,9 +3267,9 @@ function renderSelectedDisksInDock(selectedList, visible = true) {
     const hasData = typeof d.usedPct === "number";
     const pct = hasData ? Math.max(0, Math.min(100, Math.round(d.usedPct))) : 0;
     const barColor =
-      pct >= 90 ? "#f87171" : pct >= 75 ? "#fbbf24" : "var(--ram-bar-color)";
+      pct >= 90 ? "var(--meter-crit, #f87171)" : pct >= 75 ? "var(--meter-warn, #fbbf24)" : "var(--ram-bar-color)";
     const valColor =
-      pct >= 90 ? "#f87171" : pct >= 75 ? "#fbbf24" : "var(--ram-val-color)";
+      pct >= 90 ? "var(--meter-crit, #f87171)" : pct >= 75 ? "var(--meter-warn, #fbbf24)" : "var(--ram-val-color)";
 
     cell.title = hasData
       ? `Disco ${d.drive} · ${d.freeGb} GB libres de ${d.totalGb} GB (${pct}% usado)`
@@ -3348,9 +3362,9 @@ function updateHwBar(valEl, fillEl, pct) {
   }
   const clamped = Math.max(0, Math.min(100, Math.round(pct)));
   const barColor =
-    clamped >= 90 ? "#f87171" : clamped >= 75 ? "#fbbf24" : "var(--ram-bar-color)";
+    clamped >= 90 ? "var(--meter-crit, #f87171)" : clamped >= 75 ? "var(--meter-warn, #fbbf24)" : "var(--ram-bar-color)";
   const valColor =
-    clamped >= 90 ? "#f87171" : clamped >= 75 ? "#fbbf24" : "var(--ram-val-color)";
+    clamped >= 90 ? "var(--meter-crit, #f87171)" : clamped >= 75 ? "var(--meter-warn, #fbbf24)" : "var(--ram-val-color)";
   valEl.textContent = `${clamped}%`;
   valEl.style.color = valColor;
   fillEl.style.width = `${clamped}%`;
@@ -3439,6 +3453,7 @@ async function pollSystemAndWindows(forceRender = false) {
 
 // ==================== INICIALIZACIÓN Y EVENTOS ====================
 async function init() {
+  setupPreferences(loadDiagnosticLogs);
   state.config = await invokeCmd("get_app_config");
   await loadLocalIconPack();
   applySettingsToDom(state.config.settings);
@@ -3673,12 +3688,18 @@ async function init() {
   document.getElementById("set-theme").addEventListener("change", (ev) => {
     const chosen = ev.target.value;
     document.body.dataset.theme = chosen;
+    applyDockletTheme(els.setDockletTheme.value);
     const isCyber = chosen === "cyber-neon";
     els.cyberNeonPaletteRow.hidden = !isCyber;
     if (isCyber) {
       applyCyberNeonColor(state.draftCyberNeonColor);
       renderCyberNeonSwatches(state.draftCyberNeonColor);
     }
+  });
+
+  els.setDockletTheme.addEventListener("change", () => {
+    applyDockletTheme(els.setDockletTheme.value);
+    syncHitRect();
   });
 
   // Selector de Tema de Iconos con vista previa inmediata + sincronización local bajo demanda
@@ -3689,6 +3710,7 @@ async function init() {
         state.config.settings.iconTheme = chosen;
       }
       document.body.dataset.iconTheme = chosen;
+      applyDockletTheme(els.setDockletTheme.value);
       await renderDockItems();
       const needsPack =
         chosen === "dashboard-color" ||
@@ -4166,6 +4188,7 @@ async function init() {
       applySettingsToDom({
         ...state.config.settings,
         theme: document.getElementById("set-theme").value,
+        dockletTheme: els.setDockletTheme.value,
         cyberNeonColor: state.draftCyberNeonColor,
         showClockDocklet: document.getElementById("set-clock-docklet").checked,
         showRamDocklet: document.getElementById("set-ram-docklet").checked,
@@ -4196,6 +4219,8 @@ async function init() {
       position: document.getElementById("set-position").value,
       theme: document.getElementById("set-theme").value,
       iconTheme: normalizeIconTheme(els.setIconTheme?.value || state.config.settings.iconTheme),
+      dockletTheme: els.setDockletTheme.value,
+      ...shortcutSettings(),
       cyberNeonColor: normalizeHexColor(
         document.getElementById("set-cyber-neon-hex").value || state.draftCyberNeonColor
       ),
@@ -4231,7 +4256,16 @@ async function init() {
       meteumApiKey: nextKey,
     };
 
-    state.config = await invokeCmd("save_settings", { settings: nextSettings });
+    if (/^(Shift\+)?([A-Z0-9]|Space)$/.test(nextSettings.dockShortcut)) {
+      showSettingsError("Añade Ctrl, Alt o Win al atajo para no interferir con la escritura.");
+      return;
+    }
+    try {
+      state.config = await invokeCmd("save_settings", { settings: nextSettings });
+    } catch (error) {
+      showSettingsError(error);
+      return;
+    }
     applySettingsToDom(state.config.settings);
     await renderDockItems();
     renderAiDocklet();

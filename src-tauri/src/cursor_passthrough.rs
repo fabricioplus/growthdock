@@ -1,5 +1,6 @@
 use crate::config::DockPosition;
-use crate::windows_tracker;
+use crate::shortcuts::{self, MouseTrigger};
+use crate::windows_tracker::{self, ForegroundMode};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -28,6 +29,8 @@ pub struct PassthroughState {
     pub rect: DockHitRect,
     pub popover_rect: Option<DockHitRect>,
     pub auto_hide: bool,
+    pub manually_hidden: bool,
+    pub mouse_button: MouseTrigger,
     pub auto_hide_delay_ms: u32,
     pub always_on_top: bool,
     pub modal_open: bool,
@@ -46,6 +49,8 @@ impl Default for PassthroughState {
             },
             popover_rect: None,
             auto_hide: false,
+            manually_hidden: false,
+            mouse_button: MouseTrigger::Off,
             auto_hide_delay_ms: 1200,
             always_on_top: true,
             modal_open: false,
@@ -82,11 +87,15 @@ fn get_cursor_pos() -> Option<(i32, i32)> {
 #[cfg(windows)]
 fn get_window_screen_rect(window: &WebviewWindow) -> Option<(i32, i32, i32, i32)> {
     use windows_sys::Win32::Foundation::{HWND, RECT};
-    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsIconic};
 
     let raw_hwnd = window.hwnd().ok()?;
     let hwnd = raw_hwnd.0 as HWND;
     unsafe {
+        // Win+D mueve las ventanas minimizadas fuera del monitor. Conservar el último borde válido.
+        if IsIconic(hwnd) != 0 {
+            return None;
+        }
         let mut r = RECT {
             left: 0,
             top: 0,
@@ -239,6 +248,40 @@ pub fn apply_window_topmost(window: &WebviewWindow, always_on_top: bool) {
     let _ = window.set_always_on_top(always_on_top);
 }
 
+#[cfg(windows)]
+fn restore_if_needed(window: &WebviewWindow, raise: bool, topmost: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        IsIconic, IsWindowVisible, SetWindowPos, HWND_TOP, HWND_TOPMOST, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+    };
+    let Ok(raw) = window.hwnd() else { return };
+    let hwnd = raw.0 as windows_sys::Win32::Foundation::HWND;
+    unsafe {
+        let hidden = IsIconic(hwnd) != 0 || IsWindowVisible(hwnd) == 0;
+        if hidden {
+            set_dock_native_visibility(window, true);
+        }
+        if hidden || raise {
+            SetWindowPos(
+                hwnd,
+                if topmost { HWND_TOPMOST } else { HWND_TOP },
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+            );
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn restore_if_needed(_: &WebviewWindow, _: bool, _: bool) {}
+
+fn should_suspend(mode: ForegroundMode, manual: bool, modal: bool, summoned: bool) -> bool {
+    !modal && !summoned && (manual || mode == ForegroundMode::Fullscreen)
+}
+
 /// Inicia el hilo ligero de hit-testing nativo usando coordenadas normalizadas (0.0..1.0):
 /// 1) 100% inmune a DPI personalizados (110%, 125%, 150%, monitores ultrawide 3440px, etc.).
 /// 2) Click-through real fuera del dock y respuesta perfecta en todos los controles (incluidos Energía, Reloj y flecha desplegable).
@@ -254,7 +297,9 @@ pub fn spawn_cursor_passthrough_loop(app: AppHandle, state: SharedPassthrough) {
         let mut edge_dwell_ticks: u32 = 0;
         let mut hide_grace_ticks: u32 = 0;
         let mut topmost_ticks: u32 = 0;
-        let mut fullscreen_active = false;
+        let mut foreground = ForegroundMode::Desktop;
+        let mut mouse_down = false;
+        let mut reveal_until = std::time::Instant::now();
 
         loop {
             std::thread::sleep(Duration::from_millis(24));
@@ -281,14 +326,35 @@ pub fn spawn_cursor_passthrough_loop(app: AppHandle, state: SharedPassthrough) {
             };
 
             topmost_ticks = topmost_ticks.wrapping_add(1);
-            // Comprobar modo pantalla completa (juegos como Dota 2 o video fullscreen) cada ~240ms
-            if topmost_ticks % 10 == 1 {
-                fullscreen_active = windows_tracker::is_fullscreen_app_active();
+            let check_desktop = topmost_ticks % 10 == 1;
+            let previous = foreground;
+            if check_desktop {
+                foreground = windows_tracker::foreground_mode();
             }
+            let pressed = snapshot.mouse_button.pressed();
+            let trigger = shortcuts::take_request() || (pressed && !mouse_down);
+            mouse_down = pressed;
+            let now = std::time::Instant::now();
+            if trigger {
+                reveal_until = now + Duration::from_millis(2500);
+                if let Ok(mut pt) = state.lock() {
+                    pt.manually_hidden = false;
+                }
+            }
+            if snapshot.manually_hidden && !trigger {
+                reveal_until = now;
+            }
+            let summoned = now < reveal_until;
+            let start_open = foreground == ForegroundMode::Start;
 
-            // Modo Juego / Pantalla Completa: ocultar físicamente el dock, no forzar TOPMOST y
-            // jamás capturar clics en los bordes (evita que hacer edge-pan en Dota 2 saque del juego).
-            if fullscreen_active && !snapshot.modal_open {
+            // Ocultar en juegos salvo petición explícita. El modo manual de la bandeja
+            // tiene prioridad sobre Inicio, incluso si la ventana se minimizó por Win+D.
+            if should_suspend(
+                foreground,
+                snapshot.manually_hidden && !trigger,
+                snapshot.modal_open,
+                summoned,
+            ) {
                 edge_dwell_ticks = 0;
                 hide_grace_ticks = 0;
                 if hwnd_visible {
@@ -403,7 +469,9 @@ pub fn spawn_cursor_passthrough_loop(app: AppHandle, state: SharedPassthrough) {
             let configured_grace = (snapshot.auto_hide_delay_ms.clamp(250, 10_000) / 24).max(4);
             let popover_open = snapshot.popover_rect.is_some();
 
-            let revealed = if !snapshot.auto_hide
+            let revealed = if summoned
+                || start_open
+                || !snapshot.auto_hide
                 || snapshot.modal_open
                 || popover_open
                 || edge_trigger
@@ -418,7 +486,8 @@ pub fn spawn_cursor_passthrough_loop(app: AppHandle, state: SharedPassthrough) {
                 false
             };
 
-            if last_revealed != Some(revealed) {
+            let changed = last_revealed != Some(revealed);
+            if changed {
                 last_revealed = Some(revealed);
                 if let Ok(mut g) = state.lock() {
                     g.dock_revealed = revealed;
@@ -455,6 +524,16 @@ pub fn spawn_cursor_passthrough_loop(app: AppHandle, state: SharedPassthrough) {
                 DOCK_VISIBLE_NOW.store(true, Ordering::Relaxed);
             }
 
+            if revealed && (check_desktop || trigger || changed) {
+                let raise =
+                    trigger || (snapshot.always_on_top && (changed || previous != foreground));
+                restore_if_needed(
+                    &window,
+                    raise,
+                    snapshot.always_on_top || snapshot.modal_open,
+                );
+            }
+
             let should_capture = if snapshot.modal_open {
                 in_window
             } else if snapshot.auto_hide && !revealed {
@@ -472,4 +551,19 @@ pub fn spawn_cursor_passthrough_loop(app: AppHandle, state: SharedPassthrough) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn start_is_accessible_and_games_can_be_overridden_explicitly() {
+        use ForegroundMode::*;
+        assert!(!should_suspend(Start, false, false, false));
+        assert!(should_suspend(Start, true, false, false));
+        assert!(should_suspend(Fullscreen, false, false, false));
+        assert!(!should_suspend(Fullscreen, false, false, true));
+        assert!(!should_suspend(Fullscreen, false, true, false));
+    }
 }

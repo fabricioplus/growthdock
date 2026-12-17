@@ -6,6 +6,7 @@
     <title>GrowthDock</title>
     <link rel="stylesheet" href="css/theme.css" />
     <link rel="stylesheet" href="css/dock.css" />
+    <link rel="stylesheet" href="css/settings.css" />
     <link
       rel="stylesheet"
       href="https://cdn.jsdelivr.net/npm/@hackernoon/pixel-icon-library/fonts/iconfont.css"
@@ -26,7 +27,7 @@
         <div id="ai-sep" class="dock-separator"></div>
         <div
           id="ai-docklet"
-          class="ai-docklet"
+          class="ai-docklet dock-indicator"
           role="button"
           tabindex="0"
           title="Abrir Monitor de Uso y Restablecimiento de IA (Codex, Claude Code, Gemini)"
@@ -36,7 +37,7 @@
         <div class="dock-separator"></div>
         <div class="dock-system-group">
           <!-- Monitor de hardware unificado (RAM · CPU · GPU · Disco) solo lectura -->
-          <div id="hw-docklet" class="hw-docklet" title="Monitor de hardware (RAM · CPU · GPU · Disco)">
+          <div id="hw-docklet" class="hw-docklet dock-indicator" title="Monitor de hardware (RAM · CPU · GPU · Disco)">
             <div id="hw-ram" class="hw-metric" title="Uso de memoria RAM">
               <div class="hw-head">
                 <svg class="hw-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -78,7 +79,7 @@
           <button
             type="button"
             id="power-plan-docklet"
-            class="power-plan-docklet"
+            class="power-plan-docklet dock-indicator"
             data-plan-level="balanced"
             aria-label="Plan de energía activo"
             title="Plan de energía activo (clic para ver detalles o cambiar)"
@@ -97,7 +98,7 @@
           <button
             type="button"
             id="dev-ports-docklet"
-            class="dev-ports-docklet"
+            class="dev-ports-docklet dock-indicator"
             data-has-active="false"
             title="Puertos y servidores locales activos (clic para administrar)"
           >
@@ -115,7 +116,7 @@
           <button
             type="button"
             id="weather-docklet"
-            class="weather-docklet"
+            class="weather-docklet dock-indicator"
             title="Clima en vivo (clic para ver detalles o cambiar ubicación)"
           >
             <span id="weather-icon-slot" class="weather-icon-slot" aria-hidden="true">
@@ -130,7 +131,7 @@
             </div>
           </button>
 
-          <div id="clock-docklet" class="clock-docklet">
+          <div id="clock-docklet" class="clock-docklet dock-indicator">
             <svg class="clock-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="12" cy="12" r="9" />
               <polyline points="12 7 12 12 15.5 14" />
@@ -146,7 +147,7 @@
             <button
               type="button"
               id="controls-drawer-handle"
-              class="drawer-handle"
+              class="drawer-handle dock-indicator"
               aria-label="Desplegar controles del dock"
               aria-expanded="false"
             >
@@ -158,14 +159,14 @@
             </button>
 
             <div id="controls-drawer-tray" class="drawer-tray">
-              <button id="btn-add-item" class="dock-action-btn" aria-label="Agregar acceso directo">
+              <button id="btn-add-item" class="dock-action-btn dock-indicator" aria-label="Agregar acceso directo">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
                   <path d="M12 5v14M5 12h14" />
                 </svg>
                 <span class="dock-tooltip">Agregar acceso</span>
               </button>
 
-              <button id="btn-power" class="dock-action-btn" aria-label="Energía y descanso automático">
+              <button id="btn-power" class="dock-action-btn dock-indicator" aria-label="Energía y descanso automático">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M18.36 6.64a9 9 0 1 1-12.73 0" />
                   <line x1="12" y1="2" x2="12" y2="12" />
@@ -174,7 +175,7 @@
                 <span class="dock-tooltip" id="power-tooltip">Energía y descanso</span>
               </button>
 
-              <button id="btn-toggle-taskbar" class="dock-action-btn" aria-label="Ocultar o mostrar barra de Windows">
+              <button id="btn-toggle-taskbar" class="dock-action-btn dock-indicator" aria-label="Ocultar o mostrar barra de Windows">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <rect x="3" y="4" width="18" height="16" rx="2" />
                   <line x1="3" y1="16" x2="21" y2="16" />
@@ -182,7 +183,7 @@
                 <span class="dock-tooltip" id="taskbar-tooltip">Ocultar barra de Windows</span>
               </button>
 
-              <button id="btn-settings" class="dock-action-btn" aria-label="Ajustes de GrowthDock">
+              <button id="btn-settings" class="dock-action-btn dock-indicator" aria-label="Ajustes de GrowthDock">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <circle cx="12" cy="12" r="3" />
                   <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
@@ -301,355 +302,423 @@
     <div id="context-menu" class="context-menu" role="menu"></div>
 
     <!-- Modal de Ajustes estilo Nexus / RocketDock -->
-    <div id="settings-modal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div id="settings-modal" aria-label="Ajustes de GrowthDock" class="modal-backdrop" role="dialog" aria-modal="true">
       <div class="modal-card">
         <div class="modal-header">
           <h2 class="modal-title">Ajustes de GrowthDock</h2>
           <button class="btn btn-xs" id="close-settings">Cerrar</button>
         </div>
 
-        <form id="settings-form" class="settings-grid">
-          <div class="field">
-            <label for="set-position">Posición en pantalla</label>
-            <select id="set-position">
-              <option value="bottom">Abajo (Clásico)</option>
-              <option value="top">Arriba</option>
-              <option value="left">Izquierda</option>
-              <option value="right">Derecha</option>
-            </select>
-          </div>
-
-          <div class="field">
-            <label for="set-theme">Tema visual</label>
-            <select id="set-theme">
-              <option value="obsidian-glass">Obsidian Glass (Predeterminado)</option>
-              <option value="minimal-outline">Minimalista · Bordes blancos suaves</option>
-              <option value="minimal-mono">Minimalista · Alto contraste blanco</option>
-              <option value="nexus-dark">Nexus Dark</option>
-              <option value="frosted-aero">Frosted Aero (Claro)</option>
-              <option value="cyber-neon">Cyber Neon</option>
-            </select>
-          </div>
-
-          <!-- Paleta de resplandor personalizada para el tema Cyber Neon -->
-          <div id="cyber-neon-palette-row" class="cyber-neon-palette-row" style="grid-column: 1 / -1" hidden>
-            <div class="cyber-neon-palette-header">
-              <label for="set-cyber-neon-hex">Color del resplandor CyberNeon</label>
-              <span id="cyber-neon-preview-pill" class="cyber-neon-preview-pill">#22D3EE</span>
-            </div>
-            <div class="cyber-neon-controls">
-              <div id="cyber-neon-swatches" class="neon-swatch-list" role="radiogroup" aria-label="Colores predefinidos CyberNeon"></div>
-              <div class="neon-hex-row">
-                <input
-                  id="set-cyber-neon-picker"
-                  type="color"
-                  class="neon-color-picker"
-                  value="#22d3ee"
-                  title="Elegir color personalizado"
-                />
-                <input
-                  id="set-cyber-neon-hex"
-                  type="text"
-                  class="neon-hex-input"
-                  maxlength="7"
-                  value="#22d3ee"
-                  placeholder="#22d3ee"
-                  spellcheck="false"
-                  autocomplete="off"
-                />
-              </div>
-            </div>
-          </div>
-
-          <!-- Tema de iconos global + sincronización local bajo demanda (solo programas detectados en esta PC) -->
-          <div class="field icon-theme-panel" style="grid-column: 1 / -1">
-            <div class="icon-theme-header">
-              <label for="set-icon-theme">Tema de iconos (dashboardicons.com y estilos)</label>
-              <div class="icon-theme-actions">
-                <button
-                  type="button"
-                  id="btn-sync-icon-pack"
-                  class="btn btn-xs"
-                  title="Escanea tus programas instalados y descarga localmente SOLO los iconos faltantes"
-                >
-                  ↻ Actualizar iconos
-                </button>
-                <button
-                  type="button"
-                  id="btn-open-icon-pack-dir"
-                  class="btn btn-xs"
-                  title="Abrir carpeta local donde se guardan los iconos descargados"
-                >
-                  📁
-                </button>
-              </div>
-            </div>
-            <select id="set-icon-theme">
-              <option value="original">Originales (Iconos de Windows / Elegidos)</option>
-              <option value="dashboard-color">Dashboard Icons · Color (dashboardicons.com)</option>
-              <option value="minimal-white">Minimalista · Blanco sólido</option>
-              <option value="minimal-dark">Minimalista · Oscuro sólido</option>
-              <option value="pixel-art">Pixel Art Retro (HackerNoon)</option>
-              <option value="neon-glow">Neón · Cyber Glow</option>
-            </select>
-            <div id="icon-pack-status" class="icon-pack-status">
-              Solo descarga iconos de los programas detectados en tu PC (sin bajar el catálogo completo).
-            </div>
-          </div>
-
-          <div class="field">
-            <label for="set-icon-size">Tamaño de todos los iconos (<span id="lbl-icon-size">50</span>px)</label>
-            <input id="set-icon-size" type="range" min="28" max="92" step="2" value="50" />
-          </div>
-
-          <div class="field">
-            <label for="set-mag">Magnificación Nexus (<span id="lbl-mag">1.62</span>x)</label>
-            <input id="set-mag" type="range" min="1.0" max="2.1" step="0.05" value="1.62" />
-          </div>
-
-          <div class="field">
-            <label for="set-opacity">Opacidad del cristal (<span id="lbl-opacity">80</span>%)</label>
-            <input id="set-opacity" type="range" min="35" max="100" step="5" value="80" />
-          </div>
-
-          <div class="field">
-            <label for="set-edge-offset">Separación del borde (<span id="lbl-edge-offset">12</span>px)</label>
-            <input id="set-edge-offset" type="range" min="0" max="96" step="2" value="12" />
-          </div>
-
-          <div class="field">
-            <label for="set-window-grouping">Comportamiento multi-ventana</label>
-            <select id="set-window-grouping">
-              <option value="stacked">Apilar en un icono (ver sesiones al pasar)</option>
-              <option value="separate">Un icono por cada ventana abierta</option>
-            </select>
-          </div>
-
-          <label class="toggle-row">
-            <span>Punto verde encima del icono al ejecutarse</span>
-            <input id="set-running-badge" type="checkbox" />
-          </label>
-
-          <label class="toggle-row">
-            <span>Siempre visible encima de otras ventanas</span>
-            <input id="set-always-on-top" type="checkbox" />
-          </label>
-
-          <label class="toggle-row">
-            <span>Ocultar barra de tareas de Windows</span>
-            <input id="set-hide-taskbar" type="checkbox" />
-          </label>
-
-          <label class="toggle-row">
-            <span>Auto-ocultar dock al borde</span>
-            <input id="set-autohide" type="checkbox" />
-          </label>
-
-          <div class="field">
-            <label for="set-autohide-delay">Tiempo antes de auto-ocultarse (<span id="lbl-autohide-delay">1.2</span>s)</label>
-            <input id="set-autohide-delay" type="range" min="0.3" max="8.0" step="0.1" value="1.2" />
-          </div>
-
-          <label class="toggle-row">
-            <span>Reflejos estilo Nexus / RocketDock</span>
-            <input id="set-reflections" type="checkbox" />
-          </label>
-
-          <label class="toggle-row">
-            <span>Mostrar apps abiertas no fijadas</span>
-            <input id="set-running" type="checkbox" />
-          </label>
-
-          <label class="toggle-row">
-            <span>Fusionar apps abiertas en su icono fijado</span>
-            <input id="set-merge-pinned-running" type="checkbox" />
-          </label>
-
-          <div class="field">
-            <label for="set-ai-style">Estilo del Docklet IA</label>
-            <select id="set-ai-style">
-              <option value="compact-stack">Estilo 2 · Compacto (1 col × 3 filas)</option>
-              <option value="cards">Estilo 1 · Tarjetas (3 columnas)</option>
-            </select>
-          </div>
-
-          <label class="toggle-row">
-            <span>Docklet de Monitor IA en barra</span>
-            <input id="set-ai-docklet" type="checkbox" />
-          </label>
-
-          <div class="widgets-settings-box" style="grid-column: 1 / -1">
-            <div class="widgets-settings-title">Herramientas y sensores visibles en la barra</div>
-            <div class="widgets-switch-grid">
-              <label class="widget-switch-card">
-                <span class="widget-switch-info">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <circle cx="12" cy="12" r="9" />
-                    <polyline points="12 7 12 12 15.5 14" />
-                  </svg>
-                  <span>Reloj</span>
-                </span>
-                <input id="set-clock-docklet" class="pill-switch" type="checkbox" />
-              </label>
-
-              <label class="widget-switch-card">
-                <span class="widget-switch-info">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="3" y="6" width="18" height="10" rx="2" />
-                    <path d="M7 16v3M11 16v3M15 16v3M19 16v3" />
-                  </svg>
-                  <span>RAM</span>
-                </span>
-                <input id="set-ram-docklet" class="pill-switch" type="checkbox" />
-              </label>
-
-              <label class="widget-switch-card">
-                <span class="widget-switch-info">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="6" y="6" width="12" height="12" rx="2" />
-                    <path d="M9 1v5M15 1v5M9 18v5M15 18v5M1 9h5M1 15h5M18 9h5M18 15h5" />
-                  </svg>
-                  <span>CPU</span>
-                </span>
-                <input id="set-cpu-docklet" class="pill-switch" type="checkbox" />
-              </label>
-
-              <label class="widget-switch-card">
-                <span class="widget-switch-info">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="2" y="6" width="20" height="12" rx="2.5" />
-                    <circle cx="9" cy="12" r="2.5" />
-                    <circle cx="16.5" cy="12" r="2" />
-                  </svg>
-                  <span>GPU</span>
-                </span>
-                <input id="set-gpu-docklet" class="pill-switch" type="checkbox" />
-              </label>
-
-              <label class="widget-switch-card">
-                <span class="widget-switch-info">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="3" y="5" width="18" height="14" rx="3" />
-                    <line x1="7" y1="15" x2="12" y2="15" />
-                    <circle cx="17" cy="15" r="1" fill="currentColor" />
-                  </svg>
-                  <span>Disco (SSD)</span>
-                </span>
-                <input id="set-disk-docklet" class="pill-switch" type="checkbox" />
-              </label>
-
-              <label class="widget-switch-card">
-                <span class="widget-switch-info">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="2" y="7" width="17" height="10" rx="2" />
-                    <line x1="22" y1="10" x2="22" y2="14" />
-                    <rect x="5" y="10" width="8" height="4" rx="1" fill="currentColor" stroke="none" />
-                  </svg>
-                  <span>Plan Energía</span>
-                </span>
-                <input id="set-power-plan-docklet" class="pill-switch" type="checkbox" />
-              </label>
-
-              <label class="widget-switch-card">
-                <span class="widget-switch-info">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M12 2v2M4.93 4.93l1.41 1.41M20 12h2M17.66 4.93l-1.41 1.41" />
-                    <path d="M16 12a4 4 0 0 0-7.46-2" />
-                    <path d="M17.5 19H9a5 5 0 1 1 .9-9.92 4 4 0 0 1 7.6 1.92 3 3 0 0 1 0 8Z" />
-                  </svg>
-                  <span>Clima</span>
-                </span>
-                <input id="set-weather-docklet" class="pill-switch" type="checkbox" />
-              </label>
-
-              <label class="widget-switch-card">
-                <span class="widget-switch-info">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <polyline points="4 17 10 11 4 5" />
-                    <line x1="12" y1="19" x2="20" y2="19" />
-                  </svg>
-                  <span>Puertos / Dev</span>
-                </span>
-                <input id="set-dev-ports-docklet" class="pill-switch" type="checkbox" />
-              </label>
-
-              <label class="widget-switch-card">
-                <span class="widget-switch-info">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="3" y="4" width="18" height="12" rx="2" />
-                    <line x1="5" y1="20" x2="19" y2="20" />
-                    <circle cx="9" cy="20" r="1" fill="currentColor" />
-                    <circle cx="15" cy="20" r="1" fill="currentColor" />
-                  </svg>
-                  <span>Bandeja sistema</span>
-                </span>
-                <input id="set-system-tray-bar" class="pill-switch" type="checkbox" />
-              </label>
-            </div>
-
-            <!-- Selector de discos visibles (solo aparece cuando Disco SSD está encendido) -->
-            <div id="disk-selector-row" class="disk-selector-row" hidden>
-              <div class="disk-selector-header">
-                <span>Discos a mostrar en la barra</span>
-                <button type="button" id="btn-refresh-disks" class="btn btn-xs">↻</button>
-              </div>
-              <div id="disk-chips-list" class="disk-chips-list"></div>
-            </div>
-
-            <!-- Configuración rápida de Clima (código postal / lugar + Meteum AI opcional) -->
-            <div id="weather-config-row" class="weather-config-row" hidden>
-              <div class="disk-selector-header">
-                <span>Ubicación del clima (código postal o lugar)</span>
-                <span id="weather-provider-hint" class="weather-hint-tag">Meteum AI / Gratis</span>
-              </div>
-              <div class="weather-input-grid">
-                <input
-                  id="set-weather-location"
-                  type="text"
-                  placeholder="Ej. 15074, Lima, 28001 Madrid, CDMX..."
-                  autocomplete="off"
-                />
-                <select id="set-weather-unit" aria-label="Unidad de temperatura">
-                  <option value="C">°C</option>
-                  <option value="F">°F</option>
-                </select>
-                <button type="button" id="btn-test-weather" class="btn btn-xs">Probar</button>
-              </div>
-              <div class="weather-meteum-row">
-                <input
-                  id="set-meteum-api-key"
-                  type="password"
-                  aria-label="Clave opcional de Meteum"
-                  placeholder="API Key de meteum.ai (opcional — vacío usa clima gratis al instante)"
-                  autocomplete="off"
-                  spellcheck="false"
-                />
-              </div>
-              <div id="weather-test-result" class="weather-test-result" hidden></div>
-            </div>
-          </div>
-
-          <!-- Diagnóstico y Logs en tiempo real (para depurar barra de Windows, IA, etc.) -->
-          <div class="field diag-logs-section" style="grid-column: 1 / -1">
-            <div class="diag-logs-header">
-              <label>Diagnóstico y Logs (Windows / Dock / IA)</label>
-              <div class="diag-logs-actions">
-                <button type="button" id="btn-refresh-logs" class="btn btn-xs">↻ Actualizar</button>
-                <button type="button" id="btn-copy-logs" class="btn btn-xs">📋 Copiar logs</button>
-                <button type="button" id="btn-open-logs-dir" class="btn btn-xs">📁 Carpeta</button>
-                <button type="button" id="btn-clear-logs" class="btn btn-xs">Limpiar</button>
-              </div>
-            </div>
-            <div id="diag-taskbar-status" class="diag-status-line">Cargando estado…</div>
-            <pre id="diag-logs-view" class="diag-logs-view">Sin registros aún.</pre>
-          </div>
-
-          <div class="modal-footer" style="grid-column: 1 / -1">
-            <button type="button" class="btn btn-danger" id="btn-quit-app" style="margin-right: auto">
-              Salir de GrowthDock
+        <form id="settings-form">
+          <div class="settings-nav" role="tablist" aria-label="Secciones de ajustes" aria-orientation="vertical">
+            <button type="button" id="tab-appearance" role="tab" aria-selected="true" tabindex="0" aria-controls="panel-appearance">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 3a9 9 0 0 0 0 18h1a2 2 0 0 0 1-4c-1-1 0-3 2-3h2a4 4 0 0 0 3-5 9 9 0 0 0-9-6ZM7 11h.1M10 7h.1M15 7h.1M17 10h.1"/></svg>Apariencia
             </button>
-            <button type="button" class="btn" id="cancel-settings">Cancelar</button>
-            <button type="submit" class="btn btn-primary">Guardar cambios</button>
+            <button type="button" id="tab-behavior" role="tab" aria-selected="false" tabindex="-1" aria-controls="panel-behavior">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 5h18v14H3zM3 10h18M7 7.5h.1M10 7.5h.1"/></svg>Ventanas
+            </button>
+            <button type="button" id="tab-shortcuts" role="tab" aria-selected="false" tabindex="-1" aria-controls="panel-shortcuts">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M2 6h20v12H2zM6 10h.1M10 10h.1M14 10h.1M18 10h.1M8 14h8"/></svg>Atajos
+            </button>
+            <button type="button" id="tab-widgets" role="tab" aria-selected="false" tabindex="-1" aria-controls="panel-widgets">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Indicadores
+            </button>
+            <button type="button" id="tab-diagnostics" role="tab" aria-selected="false" tabindex="-1" aria-controls="panel-diagnostics">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 5h16v14H4zM8 9l3 3-3 3M13 15h3"/></svg>Diagnóstico
+            </button>
+          </div>
+          <div class="settings-content">
+            <section id="panel-appearance" role="tabpanel" aria-labelledby="tab-appearance">
+              <h3>Personaliza el dock</h3>
+              <p class="settings-note">Elige el acabado de la barra y de sus iconos.</p>
+              <div class="settings-grid">
+                <div class="field">
+                  <label for="set-position">Posición en pantalla</label>
+                  <select id="set-position">
+                    <option value="bottom">Abajo (Clásico)</option>
+                    <option value="top">Arriba</option>
+                    <option value="left">Izquierda</option>
+                    <option value="right">Derecha</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="set-theme">Tema visual</label>
+                  <select id="set-theme">
+                    <option value="obsidian-glass">Obsidian Glass (Predeterminado)</option>
+                    <option value="minimal-outline">Minimalista · Bordes blancos suaves</option>
+                    <option value="minimal-mono">Minimalista · Alto contraste blanco</option>
+                    <option value="nexus-dark">Nexus Dark</option>
+                    <option value="frosted-aero">Frosted Aero (Claro)</option>
+                    <option value="cyber-neon">Cyber Neon</option>
+                  </select>
+                </div>
+                <div id="cyber-neon-palette-row" class="cyber-neon-palette-row" style="grid-column: 1 / -1" hidden>
+                  <div class="cyber-neon-palette-header">
+                    <label for="set-cyber-neon-hex">Color del resplandor CyberNeon</label>
+                    <span id="cyber-neon-preview-pill" class="cyber-neon-preview-pill">#22D3EE</span>
+                  </div>
+                  <div class="cyber-neon-controls">
+                    <div id="cyber-neon-swatches" class="neon-swatch-list" role="radiogroup" aria-label="Colores predefinidos CyberNeon"></div>
+                    <div class="neon-hex-row">
+                      <input
+                        id="set-cyber-neon-picker"
+                        type="color"
+                        class="neon-color-picker"
+                        value="#22d3ee"
+                        title="Elegir color personalizado"
+                      />
+                      <input
+                        id="set-cyber-neon-hex"
+                        type="text"
+                        class="neon-hex-input"
+                        maxlength="7"
+                        value="#22d3ee"
+                        placeholder="#22d3ee"
+                        spellcheck="false"
+                        autocomplete="off"
+                      />
+                    </div>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="set-icon-size">Tamaño de iconos (<span id="lbl-icon-size">50</span>px)</label>
+                  <input id="set-icon-size" type="range" min="28" max="92" step="2" value="50" />
+                </div>
+
+                <div class="field">
+                  <label for="set-mag">Ampliación al pasar el cursor (<span id="lbl-mag">1.62</span>x)</label>
+                  <input id="set-mag" type="range" min="1.0" max="2.1" step="0.05" value="1.62" />
+                </div>
+
+                <div class="field">
+                  <label for="set-opacity">Opacidad del cristal (<span id="lbl-opacity">80</span>%)</label>
+                  <input id="set-opacity" type="range" min="35" max="100" step="5" value="80" />
+                </div>
+
+                <div class="field">
+                  <label for="set-edge-offset">Separación del borde (<span id="lbl-edge-offset">12</span>px)</label>
+                  <input id="set-edge-offset" type="range" min="0" max="96" step="2" value="12" />
+                </div>
+                <div class="field icon-theme-panel" style="grid-column: 1 / -1">
+                  <div class="icon-theme-header">
+                    <label for="set-icon-theme">Tema de iconos</label>
+                    <div class="icon-theme-actions">
+                      <button
+                        type="button"
+                        id="btn-sync-icon-pack"
+                        class="btn btn-xs"
+                        title="Escanea tus programas instalados y descarga localmente SOLO los iconos faltantes"
+                      >
+                        ↻ Actualizar iconos
+                      </button>
+                      <button
+                        type="button"
+                        id="btn-open-icon-pack-dir"
+                        class="btn btn-xs"
+                        title="Abrir carpeta local donde se guardan los iconos descargados"
+                      >
+                        📁
+                      </button>
+                    </div>
+                  </div>
+                  <select id="set-icon-theme">
+                    <option value="original">Originales (Iconos de Windows / Elegidos)</option>
+                    <option value="dashboard-color">Dashboard Icons · Color (dashboardicons.com)</option>
+                    <option value="minimal-white">Minimalista · Blanco sólido</option>
+                    <option value="minimal-dark">Minimalista · Oscuro sólido</option>
+                    <option value="pixel-art">Pixel Art Retro (HackerNoon)</option>
+                    <option value="neon-glow">Neón · Cyber Glow</option>
+                  </select>
+                  <div id="icon-pack-status" class="icon-pack-status">
+                    Solo descarga iconos de los programas detectados en tu PC (sin bajar el catálogo completo).
+                  </div>
+                </div>
+                <div class="field" style="grid-column: 1 / -1">
+                  <label for="set-docklet-theme">Estilo de los indicadores del dock</label>
+                  <select id="set-docklet-theme" aria-describedby="docklet-theme-help">
+                    <option value="follow-icons">Tema predeterminado · Seguir el tema de iconos</option>
+                    <option value="original">Tema original · Conservar el diseño de los indicadores</option>
+                  </select>
+                  <small id="docklet-theme-help">Se aplica a IA, hardware, energía, terminales, clima y reloj.</small>
+                </div>
+                <label class="toggle-row">
+                  <span>Reflejos bajo los iconos</span>
+                  <input id="set-reflections" type="checkbox" />
+                </label>
+              </div>
+            </section>
+            <section id="panel-behavior" role="tabpanel" aria-labelledby="tab-behavior" hidden>
+              <h3>Ventanas y visibilidad</h3>
+              <p class="settings-note">Decide cómo agrupar las sesiones y cuándo aparece el dock.</p>
+              <div class="settings-grid">
+                <div class="field">
+                  <label for="set-window-grouping">Agrupar ventanas</label>
+                  <select id="set-window-grouping">
+                    <option value="stacked">Apilar en un icono (ver sesiones al pasar)</option>
+                    <option value="separate">Un icono por cada ventana abierta</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="set-autohide-delay">Espera antes de ocultar (<span id="lbl-autohide-delay">1.2</span>s)</label>
+                  <input id="set-autohide-delay" type="range" min="0.3" max="8.0" step="0.1" value="1.2" />
+                </div>
+                <label class="toggle-row">
+                  <span>Ocultar el dock automáticamente</span>
+                  <input id="set-autohide" type="checkbox" />
+                </label>
+                <label class="toggle-row">
+                  <span>Siempre por encima de otras ventanas</span>
+                  <input id="set-always-on-top" type="checkbox" />
+                </label>
+                <label class="toggle-row">
+                  <span>Mostrar aplicaciones abiertas sin fijar</span>
+                  <input id="set-running" type="checkbox" />
+                </label>
+                <label class="toggle-row">
+                  <span>Agrupar sesiones en el icono fijado</span>
+                  <input id="set-merge-pinned-running" type="checkbox" />
+                </label>
+                <label class="toggle-row">
+                  <span>Marcar aplicaciones en ejecución</span>
+                  <input id="set-running-badge" type="checkbox" />
+                </label>
+                <label class="toggle-row">
+                  <span>Ocultar barra de tareas de Windows</span>
+                  <input id="set-hide-taskbar" type="checkbox" />
+                </label>
+              </div>
+            </section>
+            <section id="panel-shortcuts" role="tabpanel" aria-labelledby="tab-shortcuts" hidden>
+              <h3>Acceso rápido</h3>
+              <p class="settings-note">Muestra el dock sin cambiar de aplicación, incluso cuando está oculto.</p>
+              <div class="settings-grid">
+                <div class="field shortcut-editor full">
+                  <label for="set-hotkey-key">Atajo de teclado</label>
+                  <div class="shortcut-controls">
+                    <div class="shortcut-modifiers" role="group" aria-label="Modificadores">
+                      <label><input type="checkbox" value="Ctrl"><span>Ctrl</span></label>
+                      <label><input type="checkbox" value="Alt"><span>Alt</span></label>
+                      <label><input type="checkbox" value="Shift"><span>Shift</span></label>
+                      <label><input type="checkbox" value="Win"><span>Win</span></label>
+                    </div>
+                    <select id="set-hotkey-key"><option value="">Sin tecla</option></select>
+                    <button id="clear-hotkey" type="button" class="btn">Quitar</button>
+                  </div>
+                  <p class="settings-note">Puedes usar una tecla de función sola. Para letras, números o espacio, añade Ctrl, Alt o Win. Windows reserva algunas combinaciones.</p>
+                </div>
+                <div class="field full">
+                  <label for="set-dock-mouse">Botón del ratón</label>
+                  <select id="set-dock-mouse">
+                    <option value="off">Desactivado</option>
+                    <option value="middle">Clic central · Rueda</option>
+                    <option value="back">Botón lateral 1 · Atrás</option>
+                    <option value="forward">Botón lateral 2 · Adelante</option>
+                  </select>
+                  <p class="settings-note">El botón conserva su función en otras aplicaciones. Si tu ratón tiene más botones, puedes asignarles el atajo de teclado desde su software.</p>
+                </div>
+                <div class="shortcut-summary full">
+                  <span>Mostrar el dock</span>
+                  <output id="shortcut-preview" aria-live="polite"></output>
+                </div>
+              </div>
+            </section>
+            <section id="panel-widgets" role="tabpanel" aria-labelledby="tab-widgets" hidden>
+              <h3>Indicadores</h3>
+              <p class="settings-note">Elige la información que quieres tener a la vista.</p>
+              <div class="settings-grid">
+                <div class="field">
+                  <label for="set-ai-style">Vista del monitor de IA</label>
+                  <select id="set-ai-style">
+                    <option value="compact-stack">Compacta · Tres filas</option>
+                    <option value="cards">Tarjetas · Tres columnas</option>
+                  </select>
+                </div>
+
+                <label class="toggle-row">
+                  <span>Mostrar el consumo de IA</span>
+                  <input id="set-ai-docklet" type="checkbox" />
+                </label>
+                <div class="widgets-settings-box" style="grid-column: 1 / -1">
+                  <div class="widgets-settings-title">Herramientas y sensores</div>
+                  <div class="widgets-switch-grid">
+                    <label class="widget-switch-card">
+                      <span class="widget-switch-info">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                          <circle cx="12" cy="12" r="9" />
+                          <polyline points="12 7 12 12 15.5 14" />
+                        </svg>
+                        <span>Reloj</span>
+                      </span>
+                      <input id="set-clock-docklet" class="pill-switch" type="checkbox" />
+                    </label>
+
+                    <label class="widget-switch-card">
+                      <span class="widget-switch-info">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                          <rect x="3" y="6" width="18" height="10" rx="2" />
+                          <path d="M7 16v3M11 16v3M15 16v3M19 16v3" />
+                        </svg>
+                        <span>RAM</span>
+                      </span>
+                      <input id="set-ram-docklet" class="pill-switch" type="checkbox" />
+                    </label>
+
+                    <label class="widget-switch-card">
+                      <span class="widget-switch-info">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                          <rect x="6" y="6" width="12" height="12" rx="2" />
+                          <path d="M9 1v5M15 1v5M9 18v5M15 18v5M1 9h5M1 15h5M18 9h5M18 15h5" />
+                        </svg>
+                        <span>CPU</span>
+                      </span>
+                      <input id="set-cpu-docklet" class="pill-switch" type="checkbox" />
+                    </label>
+
+                    <label class="widget-switch-card">
+                      <span class="widget-switch-info">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                          <rect x="2" y="6" width="20" height="12" rx="2.5" />
+                          <circle cx="9" cy="12" r="2.5" />
+                          <circle cx="16.5" cy="12" r="2" />
+                        </svg>
+                        <span>GPU</span>
+                      </span>
+                      <input id="set-gpu-docklet" class="pill-switch" type="checkbox" />
+                    </label>
+
+                    <label class="widget-switch-card">
+                      <span class="widget-switch-info">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                          <rect x="3" y="5" width="18" height="14" rx="3" />
+                          <line x1="7" y1="15" x2="12" y2="15" />
+                          <circle cx="17" cy="15" r="1" fill="currentColor" />
+                        </svg>
+                        <span>Discos</span>
+                      </span>
+                      <input id="set-disk-docklet" class="pill-switch" type="checkbox" />
+                    </label>
+
+                    <label class="widget-switch-card">
+                      <span class="widget-switch-info">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                          <rect x="2" y="7" width="17" height="10" rx="2" />
+                          <line x1="22" y1="10" x2="22" y2="14" />
+                          <rect x="5" y="10" width="8" height="4" rx="1" fill="currentColor" stroke="none" />
+                        </svg>
+                        <span>Energía</span>
+                      </span>
+                      <input id="set-power-plan-docklet" class="pill-switch" type="checkbox" />
+                    </label>
+
+                    <label class="widget-switch-card">
+                      <span class="widget-switch-info">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                          <path d="M12 2v2M4.93 4.93l1.41 1.41M20 12h2M17.66 4.93l-1.41 1.41" />
+                          <path d="M16 12a4 4 0 0 0-7.46-2" />
+                          <path d="M17.5 19H9a5 5 0 1 1 .9-9.92 4 4 0 0 1 7.6 1.92 3 3 0 0 1 0 8Z" />
+                        </svg>
+                        <span>Clima</span>
+                      </span>
+                      <input id="set-weather-docklet" class="pill-switch" type="checkbox" />
+                    </label>
+
+                    <label class="widget-switch-card">
+                      <span class="widget-switch-info">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                          <polyline points="4 17 10 11 4 5" />
+                          <line x1="12" y1="19" x2="20" y2="19" />
+                        </svg>
+                        <span>Puertos / Dev</span>
+                      </span>
+                      <input id="set-dev-ports-docklet" class="pill-switch" type="checkbox" />
+                    </label>
+
+                    <label class="widget-switch-card">
+                      <span class="widget-switch-info">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                          <rect x="3" y="4" width="18" height="12" rx="2" />
+                          <line x1="5" y1="20" x2="19" y2="20" />
+                          <circle cx="9" cy="20" r="1" fill="currentColor" />
+                          <circle cx="15" cy="20" r="1" fill="currentColor" />
+                        </svg>
+                        <span>Bandeja</span>
+                      </span>
+                      <input id="set-system-tray-bar" class="pill-switch" type="checkbox" />
+                    </label>
+                  </div>
+
+                  <!-- Selector de discos visibles (solo aparece cuando Disco SSD está encendido) -->
+                  <div id="disk-selector-row" class="disk-selector-row" hidden>
+                    <div class="disk-selector-header">
+                      <span>Discos a mostrar en la barra</span>
+                      <button type="button" id="btn-refresh-disks" class="btn btn-xs">↻</button>
+                    </div>
+                    <div id="disk-chips-list" class="disk-chips-list"></div>
+                  </div>
+
+                  <!-- Configuración rápida de Clima (código postal / lugar + Meteum AI opcional) -->
+                  <div id="weather-config-row" class="weather-config-row" hidden>
+                    <div class="disk-selector-header">
+                      <span>Ubicación del clima (código postal o lugar)</span>
+                      <span id="weather-provider-hint" class="weather-hint-tag">Meteum AI / Gratis</span>
+                    </div>
+                    <div class="weather-input-grid">
+                      <input
+                        id="set-weather-location"
+                        type="text"
+                        placeholder="Ej. 15074, Lima, 28001 Madrid, CDMX..."
+                        autocomplete="off"
+                      />
+                      <select id="set-weather-unit" aria-label="Unidad de temperatura">
+                        <option value="C">°C</option>
+                        <option value="F">°F</option>
+                      </select>
+                      <button type="button" id="btn-test-weather" class="btn btn-xs">Probar</button>
+                    </div>
+                    <div class="weather-meteum-row">
+                      <input
+                        id="set-meteum-api-key"
+                        type="password"
+                        aria-label="Clave opcional de Meteum"
+                        placeholder="Clave de Meteum (opcional, se guarda en texto claro)"
+                        autocomplete="off"
+                        spellcheck="false"
+                      />
+                    </div>
+                    <div id="weather-test-result" class="weather-test-result" hidden></div>
+                  </div>
+                </div>
+              </div>
+            </section>
+            <section id="panel-diagnostics" role="tabpanel" aria-labelledby="tab-diagnostics" hidden>
+              <h3>Diagnóstico</h3>
+              <p class="settings-note">Consulta los eventos recientes y el estado de la barra de tareas.</p>
+              <div class="settings-grid">
+                <div class="field diag-logs-section" style="grid-column: 1 / -1">
+                  <div class="diag-logs-header">
+                    <label>Eventos recientes</label>
+                    <div class="diag-logs-actions">
+                      <button type="button" id="btn-refresh-logs" class="btn btn-xs">↻ Actualizar</button>
+                      <button type="button" id="btn-copy-logs" class="btn btn-xs">Copiar</button>
+                      <button type="button" id="btn-open-logs-dir" class="btn btn-xs">Carpeta</button>
+                      <button type="button" id="btn-clear-logs" class="btn btn-xs">Limpiar</button>
+                    </div>
+                  </div>
+                  <div id="diag-taskbar-status" class="diag-status-line">Cargando estado…</div>
+                  <pre id="diag-logs-view" class="diag-logs-view">Sin registros aún.</pre>
+                </div>
+              </div>
+            </section>
+          </div>
+          <div class="settings-actions">
+            <p id="settings-error" role="alert" hidden></p>
+                <div class="modal-footer" style="grid-column: 1 / -1">
+                  <button type="button" class="btn btn-danger" id="btn-quit-app" style="margin-right: auto">
+                    Salir de GrowthDock
+                  </button>
+                  <button type="button" class="btn" id="cancel-settings">Cancelar</button>
+                  <button type="submit" class="btn btn-primary">Guardar cambios</button>
+                </div>
           </div>
         </form>
       </div>
