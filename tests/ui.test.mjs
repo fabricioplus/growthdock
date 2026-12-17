@@ -1,0 +1,101 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { accentColor, calcPct, escapeHtml, focusWindows, invokeCmd } from "../ui/js/bridge.js";
+
+const read = (path) => readFileSync(new URL("../" + path, import.meta.url), "utf8");
+
+test("Los identificadores del dock y el monitor corresponden al HTML", () => {
+  for (const [html, js] of [["index", "dock"], ["ai-monitor", "ai-monitor"]]) {
+    const page = read("ui/" + html + ".html");
+    const ids = [...page.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+    assert.equal(new Set(ids).size, ids.length, "Identificadores duplicados en " + html);
+    for (const [, id] of read("ui/js/" + js + ".js").matchAll(/getElementById\("([^"]+)"\)/g)) {
+      assert.ok(ids.includes(id), "Falta el elemento " + id);
+    }
+  }
+});
+
+test("Las llamadas de la interfaz están registradas en Tauri", () => {
+  const handlers = read("src-tauri/src/lib.rs").match(/generate_handler!\[([^\]]+)\]/)[1];
+  const commands = new Set(handlers.split(",").map((s) => s.trim()));
+  const source = read("ui/js/dock.js") + read("ui/js/ai-monitor.js") + read("ui/js/bridge.js");
+  for (const [, cmd] of source.matchAll(/(?:invokeCmd|syncAllNow)\("([^"]+)"/g)) {
+    assert.ok(commands.has(cmd), "Falta el comando " + cmd);
+  }
+  for (const provider of ["claude", "gemini"]) {
+    assert.ok(commands.has("install_" + provider + "_bridge"));
+    assert.ok(commands.has("uninstall_" + provider + "_bridge"));
+  }
+});
+
+test("Los títulos externos se muestran como texto y los colores se validan", () => {
+  assert.equal(escapeHtml('<Plan "A" & B>'), "&lt;Plan &quot;A&quot; &amp; B&gt;");
+  assert.equal(escapeHtml("L'éditeur"), "L&#39;éditeur");
+  assert.equal(accentColor("#10d7a0"), "#10d7a0");
+  assert.equal(accentColor("red;display:none"), "#38bdf8");
+  assert.equal(calcPct({ used: 5, limit: 0 }), 0);
+  assert.equal(calcPct({ used: 110, limit: 100 }), 100);
+});
+
+test("La vista previa permite pausar, reanudar y retirar integraciones", async () => {
+  const storage = new Map();
+  globalThis.window = {};
+  globalThis.localStorage = {
+    getItem: (key) => storage.get(key),
+    setItem: (key, value) => storage.set(key, value),
+  };
+  const cfg = await invokeCmd("get_app_config");
+  await invokeCmd("save_settings", { settings: { ...cfg.settings, meteumApiKey: "example-test" } });
+  assert.equal((await invokeCmd("get_app_config")).settings.meteumApiKey, "");
+  const codex = cfg.subscriptions.find((s) => s.provider === "codex");
+  for (const enabled of [false, true]) {
+    await invokeCmd("toggle_ai_auto_sync", { subscriptionId: codex.id, enabled });
+    const { telemetry } = await invokeCmd("sync_ai_now");
+    assert.equal(telemetry.some((t) => t.provider === "codex"), enabled);
+  }
+  for (const [key, provider] of [["claude", "claude-code"], ["gemini", "gemini"]]) {
+    for (const action of ["install", "uninstall"]) {
+      const { telemetry } = await invokeCmd(action + "_" + key + "_bridge");
+      assert.equal(telemetry.find((t) => t.provider === provider).bridgeInstalled, action === "install");
+    }
+  }
+});
+
+test("Una fila pide activar su HWND y solo el icono individual puede minimizar", async (t) => {
+  const requests = [];
+  const original = globalThis.window;
+  t.after(() => { globalThis.window = original; });
+  globalThis.window = { __TAURI__: { core: { invoke: (cmd, args) => requests.push([cmd, args]) } } };
+  const a = { hwnd: 120, pid: 32, ownerPid: 42, isForeground: true };
+  const b = { hwnd: 220, pid: 42 };
+  await focusWindows([a]);
+  await focusWindows([b], true);
+  await focusWindows([a, b], true);
+  assert.deepEqual(requests, [
+    ["focus_window", { windows: [{ hwnd: 120, ownerPid: 42 }], toggle: false }],
+    ["focus_window", { windows: [{ hwnd: 220, ownerPid: 42 }], toggle: true }],
+    ["focus_window", { windows: [{ hwnd: 120, ownerPid: 42 }, { hwnd: 220, ownerPid: 42 }], toggle: false }],
+  ]);
+});
+
+test("El selector simulado restaura y recorre varias sesiones sin alternar solo entre dos", async () => {
+  const group = (await invokeCmd("get_running_windows")).filter((w) => w.pid === 4410);
+  assert.equal(group.length, 3);
+  const chosen = group.find((w) => w.isMinimized);
+  await focusWindows([chosen]);
+  await focusWindows([chosen]);
+  assert.equal(chosen.isMinimized, false);
+  assert.equal(chosen.isForeground, true);
+
+  const visited = new Set();
+  for (let i = 0; i < group.length; i++) {
+    group.sort((a, b) => Number(b.isForeground) - Number(a.isForeground));
+    await focusWindows(group, true);
+    visited.add(group.find((w) => w.isForeground).hwnd);
+  }
+  assert.equal(visited.size, group.length);
+  await focusWindows([chosen], true);
+  assert.equal(chosen.isMinimized, true);
+  await assert.rejects(focusWindows([{ ...chosen, pid: 0 }]), /ya no está disponible/);
+});

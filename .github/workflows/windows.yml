@@ -1,0 +1,37 @@
+name: Windows
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Preparar Rust
+        run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
+      - name: Verificar el formato
+        run: cargo +stable fmt --all -- --check
+      - name: Analizar Rust
+        run: cargo +stable clippy --workspace --all-targets --locked -- -D warnings
+      - name: Ejecutar pruebas de Rust
+        run: cargo +stable test --workspace --locked
+      - name: Comprobar la interfaz
+        run: |
+          Get-ChildItem ui/js/*.js | ForEach-Object {
+            node --check $_.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          node --test tests/ui.test.mjs
+      - name: Compilar GrowthDock
+        run: cargo +stable build --locked --release --bin growthdock

@@ -1,0 +1,59 @@
+# Rust / Cargo / Tauri build artifacts
+/target/
+/src-tauri/target/
+/src-tauri/gen/
+**/*.rs.bk
+*.pdb
+
+# Windows installers & compiled binaries
+*.exe
+*.msi
+*.msix
+*.nsis
+
+# Node / JS (si se usa npx o tooling local)
+node_modules/
+dist/
+.npm/
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+
+# Variables de entorno y secretos locales
+.env
+.env.*
+!.env.example
+*.pem
+*.pfx
+*.p12
+*.key
+
+# Datos de ejecución locales o copiados para diagnóstico
+/GrowthDock/
+/config.json
+/config.json.*
+/icon_packs/
+/claude-rate-limits.json*
+/claude-prev-statusline.json
+/gemini-usage.jsonl
+/.claude/
+/.gemini/
+/.codex/
+/growthdock-*.zip
+
+# Logs, diagnósticos y archivos temporales
+*.log
+*.tmp
+*.bak
+diag_*.txt
+
+# Editores / IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Sistema operativo
+.DS_Store
+Thumbs.db
+desktop.ini
