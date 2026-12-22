@@ -9,7 +9,7 @@ const links = {
 
 export function setupSupport(toast) {
   const version = document.getElementById("dock-version");
-  const actualVersion = isTauriEnv() ? window.__TAURI__.app.getVersion() : Promise.resolve("0.1.3");
+  const actualVersion = isTauriEnv() ? window.__TAURI__.app.getVersion() : Promise.resolve("0.1.4");
   actualVersion.then(v => { version.textContent = "v" + v; }).catch(() => {});
   for (const button of document.querySelectorAll("[data-project-link]")) {
     button.addEventListener("click", async () => {

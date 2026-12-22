@@ -109,7 +109,23 @@ body[data-theme="frosted-aero"] .monitor-app { --ok: #067453; }
 .secondary-bar { border-radius: 5px; overflow: hidden; background: var(--line); height: 5px; }
 .secondary-bar-fill { height: 100%; border-radius: inherit; }
 .secondary-bottom { gap: 5px; flex-wrap: wrap; }
-.local-telemetry-box { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line); padding-top: 13px; }
+.meter-placeholder { flex: 1; display: grid; align-content: center; justify-items: center; gap: 8px; min-height: 125px; text-align: center; color: var(--text-secondary); border-block: 1px solid var(--line); }
+.meter-placeholder strong { font-size: 34px; line-height: 42px; color: var(--tone); }
+.meter-placeholder span { max-width: 21ch; }
+.ai-grid:has(> .ai-card:only-child) { grid-template-columns: minmax(280px, 410px); justify-content: center; }
+.ai-grid:has(> .ai-card:nth-child(2):last-child) { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.no-meters { grid-column: 1/-1; text-align: center; margin: 55px; color: var(--text-secondary); }
+#google-reading { color: var(--text-primary); background: var(--dock-bg-solid); border-radius: 18px; border: 1px solid var(--dock-border); padding: 21px; width: min(510px, 91vw); font-size: 13px; line-height: 21px; }
+#google-reading::backdrop { background: rgb(0 0 0 / .42); backdrop-filter: blur(5px); }
+#reading-form h2 { font-size: 21px; line-height: 34px; margin: 0; }
+#reading-help { color: var(--text-secondary); margin: 5px 0 13px; }
+#reading-form input, #reading-form select { display: block; width: 100%; min-width: 0; margin: 0; padding: 8px; border: 1px solid var(--dock-border); border-radius: 8px; background: color-mix(in srgb, var(--text-primary) 6%, transparent); color: var(--text-primary); font: inherit; }
+#reading-form option { background: var(--dock-bg-solid); }
+.reading-inputs { display: grid; grid-template-columns: auto 1fr 2.3fr; gap: 8px 13px; align-items: center; margin-top: 13px; }
+.reading-inputs span { color: var(--text-secondary); }
+.reading-actions { display: flex; gap: 8px; justify-content: flex-end; }
+#reading-error { color: var(--danger); min-height: 21px; }
+.local-telemetry-box { margin-top: auto; display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line); padding-top: 13px; }
 .local-telemetry-row button { padding: 3px 8px; }
 .local-telemetry-hint { line-height: 1.5; }
 .monitor-app .btn-bridge-connect { color: var(--text-primary); background: var(--wash); }

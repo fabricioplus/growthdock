@@ -22,6 +22,8 @@ body[data-theme="frosted-aero"] #settings-modal { --on-accent: #fff; }
 }
 #settings-modal .modal-header {
   flex: none;
+  flex-wrap: wrap;
+  gap: 3px 13px;
   margin: 0;
   padding: 13px 21px;
   border-bottom: 1px solid var(--hairline);
@@ -66,6 +68,19 @@ body[data-theme="frosted-aero"] #settings-modal { --on-accent: #fff; }
   border: none;
   cursor: pointer;
 }
+#ai-choices { margin: 21px 0 13px; }
+#ai-choices h4 { color: var(--text-secondary); font-size: 12px; margin: 13px 0 5px; letter-spacing: .02em; }
+.meter-choice {
+  display: grid; grid-template-columns: 34px 1fr auto; align-items: center;
+  gap: 13px; padding: 8px; border-bottom: 1px solid var(--hairline); cursor: pointer;
+}
+.meter-choice:hover { background: var(--wash); border-radius: 8px; }
+.meter-choice strong, .meter-choice small { display: block; font-size: 13px; line-height: 21px; }
+.meter-choice strong { font-weight: 600; }
+.meter-choice small { color: var(--text-secondary); font-size: 12px; }
+.meter-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; color: var(--provider); background: color-mix(in srgb, var(--provider) 11%, transparent); }
+.meter-icon svg { width: 21px; height: 21px; }
+.meter-choice:not(:has(input:checked)) .meter-icon { opacity: .55; filter: grayscale(.7); }
 .settings-nav button:hover { background: var(--wash); }
 .settings-nav button[aria-selected="true"] { background: var(--tint); color: var(--accent); }
 #settings-modal :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -91,7 +106,58 @@ body[data-theme="frosted-aero"] #settings-modal { --on-accent: #fff; }
 }
 #settings-form .settings-grid { margin-top: 21px; gap: 13px 21px; align-items: center; }
 #settings-form .full, #settings-form .diag-logs-section { grid-column: 1 / -1; }
+#settings-form .icon-order-help {
+  display: block;
+  margin-top: 3px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 400;
+}
 #settings-form .field { min-width: 0; gap: 5px; }
+#settings-form #panel-behavior .settings-grid { margin-top: 13px; row-gap: 8px; }
+#settings-form #panel-behavior .toggle-row { min-height: 44px; }
+#settings-form #panel-behavior .desktop-setting { padding-block: 8px; }
+.outside-click-setting {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--hairline);
+}
+.outside-click-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 13px;
+  margin-bottom: 8px;
+}
+.outside-click-row strong { font-weight: 550; }
+.outside-click-modes {
+  display: flex;
+  padding: 3px;
+  gap: 3px;
+  background: var(--wash);
+  border: 1px solid var(--hairline);
+  border-radius: 13px;
+}
+.outside-click-modes label {
+  position: relative;
+  flex: 1;
+  padding: 5px 13px;
+  text-align: center;
+  font-weight: 550;
+  color: var(--text-secondary);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.outside-click-modes input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.outside-click-modes label:hover { background: var(--wash); }
+.outside-click-modes label:has(:checked) { background: var(--tint); color: var(--accent); }
+.outside-click-modes label:has(:focus-visible) { outline: 2px solid var(--accent); }
+#settings-form .field:has(#set-autohide-delay:disabled) { opacity: .55; }
+@media (max-width: 620px) {
+  .outside-click-modes { width: 100%; flex-wrap: wrap; }
+  .outside-click-modes label { padding-inline: 5px; }
+}
 #settings-form :is(.field label, .toggle-row, .widget-switch-info, .disk-selector-header, .widgets-settings-title) {
   font-size: 13px;
   line-height: 21px;
@@ -208,14 +274,66 @@ body[data-theme="frosted-aero"] #settings-modal { --on-accent: #fff; }
   .settings-actions { padding: 8px; }
   #settings-modal .modal-footer .btn { padding-inline: 8px; }
 }
-#settings-modal .modal-header { gap: 13px; flex-wrap: wrap; }
-#dock-version, .project-links { font: 400 13px/21px var(--font-sans, "Segoe UI", sans-serif); color: var(--text-secondary); }
-#dock-version { margin-left: 5px; font-variant-numeric: tabular-nums; }
-.project-links { display: flex; align-items: center; gap: 8px; margin-left: auto; }
-.project-links button { color: inherit; font: inherit; background: transparent; border: 1px solid transparent; border-radius: 8px; padding: 4px 6px; cursor: pointer; }
-.project-links .support { border-color: var(--hairline); padding-inline: 10px; }
-.project-links button:hover { color: var(--text-primary); background: var(--wash); }
-.project-links button:focus-visible { outline: 2px solid var(--accent); }
+#dock-version { margin-left: 5px; font: 400 12px/18px var(--font-sans); font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+.project-links {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+  color: #90969f;
+  font: 500 11.5px/16px var(--font-sans);
+  white-space: nowrap;
+}
+body[data-theme="frosted-aero"] .project-links { color: #58616d; }
+.project-links button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  background: transparent;
+  border: 0;
+  padding: 5px 10px;
+  border-radius: 6px;
+  font: inherit;
+  cursor: pointer;
+  color: inherit;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+.project-links button + button::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  width: 1px;
+  height: 13px;
+  background: var(--hairline);
+}
+.project-links button:is(:hover, :focus-visible) { color: var(--text-primary); background: var(--wash); }
+.project-links [data-tooltip]::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  z-index: 1;
+  top: calc(100% + 4px);
+  right: 0;
+  padding: 5px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--hairline);
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+  box-shadow: 0 3px 12px rgb(0 0 0 / 12%);
+  pointer-events: none;
+  visibility: hidden;
+}
+.project-links [data-tooltip]:hover::after {
+  visibility: visible;
+  transition: visibility 0s 280ms;
+}
+.project-links [data-tooltip]:focus-visible::after { visibility: visible; transition: none; }
+@media (max-width: 610px) {
+  #settings-modal .modal-header { padding: 8px 13px; column-gap: 5px; }
+  #settings-modal #close-settings { padding-inline: 7px; }
+  .project-links { order: 3; width: 100%; margin-left: -8px; }
+  .project-links button { padding-inline: 8px; }
+}
 #settings-form .desktop-setting { background: var(--wash); }
 #settings-form #desktop-help { margin: 0; }
 #settings-form .diagnostic-switch { margin: 13px 0 8px; }
@@ -223,7 +341,3 @@ body[data-theme="frosted-aero"] #settings-modal { --on-accent: #fff; }
 #settings-form .diag-logs-actions { flex-wrap: wrap; gap: 5px; }
 #settings-form .diag-logs-header span { color: var(--text-secondary); max-width: 43ch; }
 #settings-form .diag-status-line { overflow-wrap: anywhere; user-select: text; }
-@media (max-width: 710px) {
-  .project-links { order: 3; width: 100%; flex-wrap: wrap; gap: 5px; }
-  .project-links button { padding-inline: 4px; }
-}

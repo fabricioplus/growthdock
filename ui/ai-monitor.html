@@ -19,12 +19,12 @@
           </div>
           <div class="brand-titles" data-tauri-drag-region>
             <h1>Consumo de IA</h1>
-            <p>Cuotas y tiempos de reinicio</p>
+            <p>Cuotas y actividad local</p>
           </div>
         </div>
 
         <div class="titlebar-actions">
-          <button id="btn-sync-local" class="btn btn-primary" title="Actualizar cuotas en vivo ahora">
+          <button id="btn-sync-local" class="btn btn-primary" title="Leer los datos locales y consultar Antigravity si no usa statusLine">
             ↻ Actualizar
           </button>
           <button id="btn-pin" class="icon-btn" title="Mantener siempre visible encima">
@@ -45,7 +45,7 @@
       <section class="summary-strip">
         <div class="summary-stats">
           <span class="summary-chip">
-            Conectadas <strong id="sum-count">0 / 3</strong>
+            Con datos <strong id="sum-count">0 / 3</strong>
           </span>
           <span class="summary-chip">
             Próximo reinicio <strong id="sum-next-reset">--</strong>
@@ -63,6 +63,27 @@
       </main>
     </div>
 
+    <dialog id="google-reading" aria-labelledby="reading-title">
+      <form id="reading-form">
+        <h2 id="reading-title"></h2>
+        <p id="reading-help"></p>
+        <label>El porcentaje indica
+          <select id="reading-direction"><option value="used">Consumo usado</option><option value="left">Cuota disponible</option></select>
+        </label>
+        <div class="reading-inputs">
+          <span>Periodo</span><span>Porcentaje</span><span>Reinicio opcional</span>
+          <label for="reading-5">5 horas</label>
+          <input id="reading-5" type="text" inputmode="decimal" placeholder="0–100 %" autocomplete="off"/>
+          <input id="reset-5" type="datetime-local" aria-label="Reinicio de las cinco horas"/>
+          <label for="reading-168">7 días</label>
+          <input id="reading-168" type="text" inputmode="decimal" placeholder="0–100 %" autocomplete="off"/>
+          <input id="reset-168" type="datetime-local" aria-label="Reinicio semanal"/>
+        </div>
+        <p role="alert" id="reading-error"></p>
+        <div class="reading-actions"><button class="btn" type="button" id="reading-cancel">Cancelar</button>
+          <button class="btn btn-primary" type="submit">Guardar lectura</button></div>
+      </form>
+    </dialog>
     <script type="module" src="js/ai-monitor.js"></script>
   </body>
 </html>

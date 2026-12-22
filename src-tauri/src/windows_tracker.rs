@@ -9,7 +9,7 @@ pub fn set_gpu_sampler_enabled(enabled: bool) {
     GPU_SAMPLER_ENABLED.store(enabled, Ordering::Relaxed);
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ForegroundMode {
     #[default]
     Desktop,
@@ -32,34 +32,129 @@ fn is_start_surface(name: &str) -> bool {
     )
 }
 
+// El área cliente excluye el marco invisible y el título de una ventana maximizada.
 #[cfg(windows)]
-pub fn foreground_mode() -> ForegroundMode {
-    use windows_sys::Win32::Foundation::{HWND, RECT};
+fn client_covers_monitor(hwnd: windows_sys::Win32::Foundation::HWND) -> Option<bool> {
+    use windows_sys::Win32::Foundation::{POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+        ClientToScreen, GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     };
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetClassNameW, GetForegroundWindow, GetWindowLongW, GetWindowRect,
-        GetWindowThreadProcessId, IsZoomed, GWL_STYLE, WS_CAPTION, WS_THICKFRAME,
-    };
-    use ForegroundMode::{Desktop, Fullscreen, Start};
-
-    #[link(name = "shell32")]
-    extern "system" {
-        fn SHQueryUserNotificationState(pquns: *mut i32) -> i32;
-    }
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
 
     unsafe {
-        let fg: HWND = GetForegroundWindow();
+        let mut client: RECT = std::mem::zeroed();
+        let mut origin = POINT { x: 0, y: 0 };
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        if monitor.is_null()
+            || GetMonitorInfoW(monitor, &mut info) == 0
+            || GetClientRect(hwnd, &mut client) == 0
+            || ClientToScreen(hwnd, &mut origin) == 0
+        {
+            return None;
+        }
+        let screen = info.rcMonitor;
+        Some(covers_screen(
+            [
+                origin.x,
+                origin.y,
+                origin.x + client.right,
+                origin.y + client.bottom,
+            ],
+            [screen.left, screen.top, screen.right, screen.bottom],
+        ))
+    }
+}
+
+#[cfg(any(windows, test))]
+fn covers_screen(client: [i32; 4], screen: [i32; 4]) -> bool {
+    client[0] <= screen[0] + 2
+        && client[1] <= screen[1] + 2
+        && client[2] >= screen[2] - 2
+        && client[3] >= screen[3] - 2
+}
+
+#[cfg(windows)]
+fn classify_fullscreen(
+    exe: &str,
+    shell_state: i32,
+    style: u32,
+    covers_monitor: impl FnOnce() -> Option<bool>,
+) -> ForegroundMode {
+    use windows_sys::Win32::UI::Shell::{
+        QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{WS_CAPTION, WS_THICKFRAME};
+    use ForegroundMode::{Desktop, Fullscreen, Start};
+
+    if is_start_surface(exe) {
+        return Start;
+    }
+    if is_session_editor(exe)
+        || matches!(
+            exe,
+            "code.exe"
+                | "code - insiders.exe"
+                | "cursor.exe"
+                | "explorer.exe"
+                | "windowsterminal.exe"
+        )
+    {
+        return Desktop;
+    }
+
+    // Solo se examina el ejecutable en primer plano. Dota puede cambiar de modo
+    // de vídeo sin cambiar de HWND y sin que el shell informe de Direct3D exclusivo.
+    if exe == "dota2.exe"
+        || matches!(
+            shell_state,
+            QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE
+        )
+    {
+        return Fullscreen;
+    }
+
+    // Con la barra de Windows oculta, Brave maximizado puede ocupar todo el
+    // monitor y marcar QUNS_BUSY. En F11 conserva WS_MAXIMIZE, pero pierde
+    // el título y el marco ajustable. El tamaño por sí solo no basta.
+    // Los gestores de ventanas también pueden ajustar la app sin WS_MAXIMIZE.
+    const FRAME: u32 = WS_CAPTION | WS_THICKFRAME;
+    if style & FRAME == FRAME {
+        return Desktop;
+    }
+
+    let has_caption = style & WS_CAPTION == WS_CAPTION;
+    if (shell_state == QUNS_BUSY || !has_caption) && covers_monitor() == Some(true) {
+        return Fullscreen;
+    }
+    Desktop
+}
+
+#[cfg(windows)]
+pub fn foreground_mode() -> ForegroundMode {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    mode_for_window(unsafe { GetForegroundWindow() } as isize)
+}
+
+// Clasificar exactamente la ventana muestreada por el bucle del cursor.
+#[cfg(windows)]
+pub fn mode_for_window(hwnd: isize) -> ForegroundMode {
+    use windows_sys::Win32::UI::Shell::SHQueryUserNotificationState;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetWindowLongW, GetWindowThreadProcessId, GWL_STYLE,
+    };
+
+    unsafe {
+        let fg = hwnd as windows_sys::Win32::Foundation::HWND;
         if fg.is_null() {
-            return Desktop;
+            return ForegroundMode::Desktop;
         }
         let mut fg_pid: u32 = 0;
         GetWindowThreadProcessId(fg, &mut fg_pid);
         if fg_pid == 0 || fg_pid == std::process::id() {
-            return Desktop;
+            return ForegroundMode::Desktop;
         }
-
         let mut cls_buf = [0u16; 64];
         let len = GetClassNameW(fg, cls_buf.as_mut_ptr(), cls_buf.len() as i32);
         let class = String::from_utf16_lossy(&cls_buf[..len.max(0) as usize]);
@@ -67,10 +162,8 @@ pub fn foreground_mode() -> ForegroundMode {
             class.as_str(),
             "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
         ) {
-            return Desktop;
+            return ForegroundMode::Desktop;
         }
-        // Inicio y Buscar pueden cubrir el monitor o heredar temporalmente el estado
-        // de presentación del programa anterior. Resolverlos antes de consultar al shell.
         let path = query_process_exe_path(fg_pid);
         let exe = path
             .as_deref()
@@ -78,64 +171,22 @@ pub fn foreground_mode() -> ForegroundMode {
             .and_then(|n| n.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
-        if is_start_surface(&exe) {
-            return Start;
-        }
-        if is_session_editor(&exe)
-            || matches!(
-                exe.as_str(),
-                "code.exe"
-                    | "code - insiders.exe"
-                    | "cursor.exe"
-                    | "explorer.exe"
-                    | "windowsterminal.exe"
-            )
-        {
-            return Desktop;
-        }
-        let mut quns = 0;
-        if SHQueryUserNotificationState(&mut quns) == 0 && matches!(quns, 3 | 4) {
-            return Fullscreen;
+        let mut shell_state = 0;
+        if SHQueryUserNotificationState(&mut shell_state) != 0 {
+            shell_state = 0;
         }
         let style = GetWindowLongW(fg, GWL_STYLE) as u32;
-        if IsZoomed(fg) != 0 || (style & WS_CAPTION) == WS_CAPTION || (style & WS_THICKFRAME) != 0 {
-            return Desktop;
-        }
-
-        let mut wr = RECT {
-            left: 0,
-            top: 0,
-            right: 0,
-            bottom: 0,
-        };
-        if GetWindowRect(fg, &mut wr) == 0 {
-            return Desktop;
-        }
-        let hmon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
-        if hmon.is_null() {
-            return Desktop;
-        }
-        let mut mi: MONITORINFO = std::mem::zeroed();
-        mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-        if GetMonitorInfoW(hmon, &mut mi) == 0 {
-            return Desktop;
-        }
-        let mr = mi.rcMonitor;
-
-        if wr.left <= mr.left + 2
-            && wr.top <= mr.top + 2
-            && wr.right >= mr.right - 2
-            && wr.bottom >= mr.bottom - 2
-        {
-            Fullscreen
-        } else {
-            Desktop
-        }
+        classify_fullscreen(&exe, shell_state, style, || client_covers_monitor(fg))
     }
 }
 
 #[cfg(not(windows))]
 pub fn foreground_mode() -> ForegroundMode {
+    ForegroundMode::Desktop
+}
+
+#[cfg(not(windows))]
+pub fn mode_for_window(_: isize) -> ForegroundMode {
     ForegroundMode::Desktop
 }
 
@@ -145,7 +196,7 @@ pub fn foreground_mode() -> ForegroundMode {
 static LAST_EXTERNAL_FOREGROUND: AtomicIsize = AtomicIsize::new(0);
 
 #[cfg(windows)]
-pub fn record_external_foreground() {
+pub fn record_external_foreground() -> isize {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetForegroundWindow, GetWindowThreadProcessId,
     };
@@ -153,18 +204,21 @@ pub fn record_external_foreground() {
     unsafe {
         let fg = GetForegroundWindow();
         if fg.is_null() {
-            return;
+            return 0;
         }
         let mut pid: u32 = 0;
         GetWindowThreadProcessId(fg, &mut pid);
         if pid != 0 && pid != std::process::id() {
             LAST_EXTERNAL_FOREGROUND.store(fg as isize, Ordering::Relaxed);
         }
+        fg as isize
     }
 }
 
 #[cfg(not(windows))]
-pub fn record_external_foreground() {}
+pub fn record_external_foreground() -> isize {
+    0
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1182,6 +1236,104 @@ mod tests {
         assert!(is_start_surface("searchhost.exe"));
         assert!(!is_start_surface("windsurf.exe"));
         assert!(!is_start_surface("game.exe"));
+    }
+
+    #[test]
+    fn measures_the_client_area_on_its_own_monitor() {
+        let screen = [-3440, 20, 0, 1460];
+        assert!(covers_screen(screen, screen));
+        assert!(covers_screen([-3438, 21, -1, 1460], screen));
+        assert!(!covers_screen([-3440, 51, 0, 1460], screen));
+        assert!(!covers_screen([-3440, 20, 0, 1412], screen));
+        assert!(!covers_screen([0, 0, 3440, 1440], screen));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn dota_and_exclusive_games_are_protected_during_resolution_changes() {
+        use windows_sys::Win32::UI::Shell::{
+            QUNS_ACCEPTS_NOTIFICATIONS, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::{WS_MAXIMIZE, WS_OVERLAPPEDWINDOW};
+        use ForegroundMode::*;
+        let maximized = WS_OVERLAPPEDWINDOW | WS_MAXIMIZE;
+        for state in [0, QUNS_ACCEPTS_NOTIFICATIONS] {
+            assert_eq!(
+                classify_fullscreen("dota2.exe", state, maximized, || panic!()),
+                Fullscreen
+            );
+            assert_eq!(
+                classify_fullscreen("dota2-helper.exe", state, WS_OVERLAPPEDWINDOW, || Some(
+                    false
+                )),
+                Desktop
+            );
+        }
+        for state in [QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_PRESENTATION_MODE] {
+            assert_eq!(
+                classify_fullscreen("game.exe", state, maximized, || None),
+                Fullscreen
+            );
+            assert_eq!(
+                classify_fullscreen("startmenuexperiencehost.exe", state, 0, || None),
+                Start
+            );
+            assert_eq!(
+                classify_fullscreen("windsurf.exe", state, 0, || Some(true)),
+                Desktop
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn distinguishes_fullscreen_from_ordinary_maximized_windows() {
+        use windows_sys::Win32::UI::Shell::{QUNS_ACCEPTS_NOTIFICATIONS, QUNS_BUSY};
+        use windows_sys::Win32::UI::WindowsAndMessaging::WS_CAPTION;
+        use ForegroundMode::*;
+        for (state, caption, coverage, expected) in [
+            (QUNS_BUSY, true, Some(true), Fullscreen),
+            (QUNS_BUSY, true, Some(false), Desktop),
+            (QUNS_BUSY, true, None, Desktop),
+            (QUNS_BUSY, false, None, Desktop),
+            (QUNS_ACCEPTS_NOTIFICATIONS, true, Some(true), Desktop),
+            (QUNS_ACCEPTS_NOTIFICATIONS, false, Some(true), Fullscreen),
+            (QUNS_ACCEPTS_NOTIFICATIONS, false, Some(false), Desktop),
+        ] {
+            let style = if caption { WS_CAPTION } else { 0 };
+            assert_eq!(
+                classify_fullscreen("app.exe", state, style, || coverage),
+                expected
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn brave_keeps_the_edge_when_maximized_but_not_in_f11() {
+        use windows_sys::Win32::UI::Shell::{QUNS_ACCEPTS_NOTIFICATIONS, QUNS_BUSY};
+        use ForegroundMode::*;
+
+        // Estilos Win32 observados en Brave al recorrer los tres estados
+        // sobre un monitor de 3440 × 1440 sin espacio reservado para la barra.
+        let screen = [0, 0, 3440, 1440];
+        let normal = [21, 13, 1706, 1420];
+        for state in [QUNS_BUSY, QUNS_ACCEPTS_NOTIFICATIONS] {
+            for (style, client, expected) in [
+                (0x16cf0000, normal, Desktop),
+                (0x16cf0000, screen, Desktop),
+                (0x17cf0000, screen, Desktop),
+                (0x170b0000, screen, Fullscreen),
+                (0x17cf0000, screen, Desktop),
+            ] {
+                assert_eq!(
+                    classify_fullscreen("brave.exe", state, style, || Some(covers_screen(
+                        client, screen
+                    ))),
+                    expected
+                );
+            }
+        }
     }
 
     #[test]

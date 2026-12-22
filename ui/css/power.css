@@ -1,0 +1,267 @@
+/* El panel usa la misma selección de tema que los medidores del dock. */
+#power-modal {
+  --p-bg: var(--dock-bg-solid);
+  --p-ink: var(--text-primary);
+  --p-muted: var(--text-secondary);
+  --p-accent: var(--accent);
+  --p-line: var(--module-border);
+  --p-surface: var(--module-bg);
+  --p-radius: 13px;
+  --p-scheme: dark;
+  padding: 13px;
+}
+body[data-theme="frosted-aero"] #power-modal {
+  --p-scheme: light;
+  --p-accent: #075f96;
+}
+body[data-docklet-theme^="minimal-"] #power-modal {
+  --p-ink: var(--indicator-ink);
+  --p-accent: var(--indicator-ink);
+  --p-muted: var(--indicator-muted);
+  --p-line: var(--indicator-line);
+  --p-surface: var(--indicator-surface);
+}
+body[data-docklet-theme="minimal-dark"] #power-modal {
+  --p-bg: #e8edf4;
+  --p-scheme: light;
+}
+body[data-docklet-theme="minimal-white"] #power-modal {
+  --p-bg: #101216;
+  --p-scheme: dark;
+}
+body[data-docklet-theme="neon-glow"] #power-modal {
+  --p-bg: #080c16;
+  --p-ink: #f3f6fc;
+  --p-muted: #ccd6e7;
+  --p-accent: var(--accent);
+  --p-surface: color-mix(in srgb, var(--p-accent) 6%, transparent);
+  --p-line: color-mix(in srgb, var(--p-accent) 48%, transparent);
+  --p-scheme: dark;
+}
+body[data-docklet-theme="pixel-art"] #power-modal { --p-radius: 6px; }
+/* Un tono neón personalizado puede ser tan oscuro como el fondo. */
+@supports (color: oklch(from red l c h)) {
+  body[data-theme="cyber-neon"]:not([data-docklet-theme^="minimal-"]) #power-modal,
+  body[data-docklet-theme="neon-glow"] #power-modal {
+    --p-accent: oklch(from var(--accent) max(l, 0.7) c h);
+  }
+}
+
+#power-modal .power-sheet {
+  --p-hover: color-mix(in srgb, var(--p-ink) 9%, transparent);
+  --p-selected: color-mix(in srgb, var(--p-accent) 12%, transparent);
+  width: min(604px, 100%);
+  max-height: 100%;
+  padding: 21px;
+  font: 400 13px/21px var(--font-sans);
+  color: var(--p-ink);
+  background: var(--p-bg);
+  border: 1px solid var(--p-line);
+  border-radius: calc(var(--p-radius) + 8px);
+  box-shadow: var(--dock-shadow);
+  color-scheme: var(--p-scheme);
+}
+#power-modal :is(button, input, select) {
+  color: inherit;
+  font: inherit;
+  color-scheme: var(--p-scheme);
+}
+#power-modal button {
+  cursor: pointer;
+  background: none;
+  border: 0;
+  padding: 0;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+#power-modal :is(button, input, select):focus-visible {
+  outline: 2px solid var(--p-accent);
+  outline-offset: 2px;
+}
+.power-top, .power-heading, .power-footer, .power-active-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 13px;
+}
+.power-top h2, .power-heading h3, .power-repeat, .power-preview,
+#power-modal .power-submit, #power-modal .power-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+.power-top h2 { font-size: 18px; line-height: 26px; font-weight: 650; letter-spacing: -.035em; }
+.power-heading h3 { font-size: 13px; line-height: 21px; font-weight: 650; }
+.power-top h2 svg { color: var(--p-accent); flex-shrink: 0; }
+#power-modal .power-icon-btn {
+  width: 29px;
+  height: 29px;
+  flex-shrink: 0;
+  justify-content: center;
+  border-radius: 8px;
+  color: var(--p-muted);
+}
+#power-modal .power-icon-btn:hover { background: var(--p-hover); color: var(--p-ink); }
+
+.power-quick-grid, .power-plans-list, .power-presets, .power-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.power-quick-grid {
+  margin: 17px 0;
+  padding: 5px;
+  gap: 0;
+  background: var(--p-surface);
+  border: 1px solid var(--p-line);
+  border-radius: var(--p-radius);
+}
+#power-modal .power-card-btn, #power-modal .power-plan-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 42px;
+  gap: 9px;
+  padding: 5px 8px;
+  position: relative;
+  border-radius: min(9px, var(--p-radius));
+  font-weight: 550;
+}
+.power-card-btn svg { width: 19px; height: 19px; stroke-width: 1.7; color: var(--p-muted); flex-shrink: 0; }
+.power-card-btn + .power-card-btn::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  height: 21px;
+  width: 1px;
+  background: var(--p-line);
+}
+#power-modal .power-card-btn:hover { background: var(--p-hover); }
+.power-card-btn:hover svg { color: var(--p-accent); }
+.power-plans-list { margin-top: 8px; grid-template-columns: repeat(auto-fit, minmax(min(152px,100%), 1fr)); }
+.power-plans-list:not(:has(button)) { display: block; color: var(--p-muted); }
+#power-modal .power-plan-btn {
+  justify-content: flex-start;
+  border-radius: var(--p-radius);
+  border: 1px solid var(--p-line);
+  background: var(--p-surface);
+  gap: 8px;
+  padding-inline: 12px;
+  min-height: 46px;
+  font-size: 12px;
+  line-height: 17px;
+  text-align: left;
+}
+.power-plan-btn .battery-row { flex-shrink: 0; }
+.power-plan-btn[data-plan-level="custom"] {
+  --p-accent: var(--plan-color);
+  --p-selected: color-mix(in srgb, var(--plan-color) 12%, transparent);
+}
+.plan-name { overflow-wrap: anywhere; }
+.plan-check { margin-left: auto; flex-shrink: 0; color: var(--p-accent); }
+.power-plan-btn:not(.active) .plan-check { display: none; }
+#power-modal .power-plan-btn:hover, #power-modal .preset-chip:hover { border-color: var(--p-muted); }
+#power-modal .power-plan-btn.active, #power-modal .preset-chip[aria-pressed="true"] {
+  border-color: var(--p-accent);
+  color: var(--p-ink);
+  background: var(--p-selected);
+}
+body[data-docklet-theme^="minimal-"] #power-modal .battery-shell { background: none; border-color: var(--p-ink); }
+body[data-docklet-theme^="minimal-"] #power-modal :is(.battery-fill, .battery-cap) { background: var(--p-ink); box-shadow: none; }
+body[data-docklet-theme^="minimal-"] #power-modal [data-plan-level="custom"] .battery-fill { background: var(--plan-color); }
+body[data-docklet-theme="neon-glow"] #power-modal :is(.power-quick-grid,.power-plan-btn.active,.power-submit) {
+  box-shadow: 0 0 12px var(--accent-glow);
+}
+body[data-docklet-theme="pixel-art"] #power-modal :is(.power-quick-grid,.power-plan-btn) {
+  box-shadow: 0 3px 0 rgba(0, 0, 0, .28);
+}
+
+#power-timer-form {
+  margin-top: 21px;
+  border-top: 1px solid var(--p-line);
+  padding-top: 18px;
+  display: grid;
+  gap: 13px;
+}
+.power-repeat, .power-preview, .power-fields label, .power-heading h3 svg { color: var(--p-muted); }
+.power-repeat { font-size: 12px; cursor: pointer; }
+#power-modal #pwr-repeat {
+  appearance: none;
+  margin: 0;
+  width: 32px;
+  height: 18px;
+  padding: 3px;
+  border-radius: 12px;
+  cursor: pointer;
+  background: color-mix(in srgb, var(--p-ink) 25%, transparent);
+}
+#pwr-repeat::after {
+  display: block;
+  content: "";
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--p-ink);
+}
+#power-modal #pwr-repeat:checked { background: var(--p-accent); }
+#pwr-repeat:checked::after { transform: translateX(14px); background: var(--p-bg); }
+.power-fields { grid-template-columns: minmax(0, 1fr) minmax(95px, 25%); gap: 13px; }
+.power-fields label { display: grid; gap: 5px; font-size: 12px; font-weight: 500; }
+#power-modal .power-fields :is(input, select) {
+  min-width: 0;
+  width: 100%;
+  color: var(--p-ink);
+  background: var(--p-surface);
+  border: 1px solid var(--p-line);
+  border-radius: min(9px, var(--p-radius));
+  padding: 8px 10px;
+  min-height: 39px;
+  font-size: 13px;
+  font-weight: 400;
+}
+#power-modal #pwr-action option { background: var(--p-bg); color: var(--p-ink); }
+.power-presets { grid-template-columns: repeat(6, minmax(0,1fr)); }
+#power-modal .preset-chip {
+  color: var(--p-muted);
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 21px;
+  font-variant-numeric: tabular-nums;
+  padding: 5px 0;
+  background: var(--p-surface);
+  border: 1px solid var(--p-line);
+  border-radius: min(9px, var(--p-radius));
+}
+.power-footer { margin-top: 5px; }
+.power-preview { font-size: 12px; font-variant-numeric: tabular-nums; }
+#power-modal .power-submit {
+  padding: 9px 18px;
+  border-radius: min(10px, var(--p-radius));
+  color: var(--p-bg);
+  background: var(--p-accent);
+  font-weight: 650;
+}
+#power-modal .power-submit:hover { background: color-mix(in srgb, var(--p-accent) 87%, var(--p-bg)); }
+.power-active-banner {
+  padding: 10px 13px;
+  border-radius: var(--p-radius);
+  background: var(--p-surface);
+  border: 1px solid var(--p-line);
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.power-active-meta { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+#power-active-title { font-weight: 500; color: var(--p-muted); }
+#power-active-time { color: var(--p-ink); font: 600 14px/21px var(--font-mono); }
+#power-modal #btn-cancel-power-timer { font-size: 12px; text-decoration: underline; text-underline-offset: 3px; }
+.power-remaining { flex-basis: 100%; height: 4px; background: var(--indicator-track, var(--p-line)); border-radius: 4px; overflow: hidden; }
+#power-remaining-fill { background: var(--p-accent); display: block; height: 100%; border-radius: inherit; }
+
+@media (max-width: 550px) {
+  #power-modal .power-sheet { padding: 16px; }
+  #power-modal .power-card-btn { flex-direction: column; font-size: 12px; line-height: 16px; }
+  .power-presets { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .power-plans-list { grid-template-columns: 1fr; }
+  #power-modal .power-plan-btn { min-height: 36px; }
+  .power-heading, .power-footer { flex-wrap: wrap; }
+}

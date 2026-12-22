@@ -117,11 +117,13 @@ function defaultMockConfig() {
       magnification: 1.62,
       magnificationRadius: 165,
       autoHide: false,
+      outsideClickMode: "smart",
       autoHideDelayMs: 1200,
       alwaysOnTop: true,
       hideWindowsTaskbar: false,
       showReflections: true,
       showRunningApps: true,
+      iconsLocked: false,
       windowGrouping: "stacked",
       showRunningBadge: true,
       showClockDocklet: true,
@@ -151,6 +153,7 @@ function defaultMockConfig() {
         id: "codex",
         provider: "codex",
         name: "OpenAI Codex",
+        measurementSource: "local", measuredAt: new Date(now - 120000).toISOString(),
         planName: "ChatGPT Plus / Pro",
         accentColor: "#10d7a0",
         primaryWindow: {
@@ -181,6 +184,7 @@ function defaultMockConfig() {
       {
         id: "claude-code",
         provider: "claude-code",
+        measurementSource: "official", measuredAt: new Date(now - 180000).toISOString(),
         name: "Claude Code",
         planName: "Claude Pro / Max",
         accentColor: "#f59e48",
@@ -210,35 +214,20 @@ function defaultMockConfig() {
         launchTarget: "powershell.exe",
       },
       {
-        id: "gemini",
-        provider: "gemini",
-        name: "Google Gemini",
-        planName: "Google AI Pro / Ultra",
-        accentColor: "#60a5fa",
-        primaryWindow: {
-          label: "Cuota Diaria (24h)",
-          used: 24,
-          limit: 100,
-          unit: "%",
-          cycleHours: 24,
-          nextResetAt: new Date(now + 11.4 * 3600 * 1000).toISOString(),
-          autoReset: true,
-          lastResetAt: null,
-        },
-        secondaryWindow: {
-          label: "Ciclo Mensual",
-          used: 31,
-          limit: 100,
-          unit: "%",
-          cycleHours: 720,
-          nextResetAt: new Date(now + 18 * 86400 * 1000).toISOString(),
-          autoReset: true,
-          lastResetAt: null,
-        },
-        autoTrackLocal: true,
-        alertThresholdPct: 80,
-        notes: "Seguimiento de actividad en ~/.gemini",
-        launchTarget: "powershell.exe",
+        id: "antigravity", provider: "antigravity", name: "Antigravity", planName: "Modelos Gemini",
+        measurementSource: "official", measuredAt: new Date(now - 60000).toISOString(),
+        accentColor: "#75adff", autoTrackLocal: true, enabled: true,
+        primaryWindow: {label: "Sesión de 5 h", used: 24, limit:100, unit:"%", cycleHours: 5, autoReset:true, nextResetAt:new Date(now + 3600000).toISOString()},
+      },
+      {
+        id:"gemini-chat", provider:"gemini-chat", name:"Gemini Chat", planName:"Cuenta personal",
+        measurementSource: "", enabled:false, autoTrackLocal:true, accentColor:"#ad93fb",
+        primaryWindow:{label:"Sesión de 5 h",used:0,limit:100,unit:"%",cycleHours:5,autoReset:false,nextResetAt:""},
+      },
+      {
+        id:"gemini", provider:"gemini", name:"Gemini CLI", planName:"Solicitudes locales",
+        measurementSource:"",enabled:false, autoTrackLocal:true,accentColor:"#69baff",
+        primaryWindow:{label:"Últimas 24 h",used:0,limit:100,unit:"solicitudes",cycleHours:24,autoReset:false,nextResetAt:""},
       },
     ],
   };
@@ -267,6 +256,7 @@ function saveMock(cfg) {
 
 let mockPowerTimer = null;
 const stoppedMockPids = new Set();
+const mockBridges = new Set();
 let mockClaudeBridgeInstalled = false;
 let mockGeminiBridgeInstalled = false;
 let mockPowerPlans = [
@@ -295,6 +285,11 @@ export async function invokeCmd(cmd, args = {}) {
       return cfg;
     case "save_settings":
       cfg.settings = args.settings;
+      if (args.aiProviders) for (const s of cfg.subscriptions) {
+        const enabled = args.aiProviders.includes(s.provider);
+        if (enabled && s.enabled === false) s.autoTrackLocal = true;
+        s.enabled = enabled;
+      }
       saveMock(cfg);
       return cfg;
     case "save_dock_items":
@@ -360,6 +355,10 @@ export async function invokeCmd(cmd, args = {}) {
     }
     case "install_gemini_bridge": {
       mockGeminiBridgeInstalled = true;
+      const item = cfg.subscriptions.find(s => s.provider === "gemini");
+      item.measurementSource = "counter";
+      item.primaryWindow.used = 31;
+      saveMock(cfg);
       const telemetry = await invokeCmd("scan_local_ai_telemetry");
       return { subscriptions: cfg.subscriptions, telemetry };
     }
@@ -368,19 +367,27 @@ export async function invokeCmd(cmd, args = {}) {
       const telemetry = await invokeCmd("scan_local_ai_telemetry");
       return { subscriptions: cfg.subscriptions, telemetry };
     }
-    case "apply_ai_plan_preset": {
-      const telemetry = await invokeCmd("scan_local_ai_telemetry");
-      return { subscriptions: cfg.subscriptions, telemetry };
+    case "configure_ai_integration":
+      if (args.enabled) mockBridges.add(args.provider);
+      else mockBridges.delete(args.provider);
+      return invokeCmd("sync_ai_now");
+    case "record_google_quota": {
+      const sub = cfg.subscriptions.find(s => s.provider === args.provider);
+      const windows = args.entries.map(e => ({used:e.used, limit:100, unit:"%", label:e.hours === 5 ? "Sesión de 5 h" : "Semanal",
+        cycleHours:e.hours, nextResetAt:e.reset || "", autoReset:false}));
+      [sub.primaryWindow, sub.secondaryWindow] = windows;
+      sub.measurementSource = "manual";
+      sub.measuredAt = new Date().toISOString();
+      saveMock(cfg);
+      return invokeCmd("sync_ai_now");
     }
-    case "open_ai_terminal":
-      return null;
     case "scan_local_ai_telemetry":
       return [
         {
           provider: "codex",
           detected: true,
           syncMode: "exact-server",
-          bridgeInstalled: false,
+          bridgeInstalled: mockBridges.has("codex"),
           cliVersion: "0.169.0",
           detectedWindows: ["5h", "7d"],
           planDetected: "ChatGPT Plus",
@@ -442,7 +449,8 @@ export async function invokeCmd(cmd, args = {}) {
             : "Conecta el hook ligero de Gemini CLI",
           syncedAt: new Date().toISOString(),
         },
-      ].filter((t) => cfg.subscriptions.some((s) => s.provider === t.provider && s.autoTrackLocal !== false));
+        { provider:"antigravity", detected:true, bridgeInstalled:mockBridges.has("antigravity"), syncMode:"exact-server" },
+      ].filter((t) => cfg.subscriptions.some((s) => s.provider === t.provider && s.enabled !== false && s.autoTrackLocal !== false));
     case "list_installed_apps":
       return mockInstalledApps;
     case "get_running_windows":
@@ -566,7 +574,7 @@ export async function invokeCmd(cmd, args = {}) {
       if (cmd === "clear_diagnostic_logs") localStorage.setItem("previewLog", "");
       return {
         enabled: localStorage.getItem("previewDiagnostics") === "true",
-        version: "0.1.3",
+        version: "0.1.4",
         taskbarSummary: "Vista previa del navegador · Sin conexión con Windows",
         entries: [localStorage.getItem("previewLog")].filter(Boolean),
       };
@@ -587,6 +595,7 @@ export async function invokeCmd(cmd, args = {}) {
     case "list_dev_ports":
       return [
         [3000, 8010, 8010, "node.exe", "Next.js · GrowthDock", "Windsurf"],
+        [3002, 8010, 8010, "node.exe", "Next.js · GrowthDock", "Windsurf"],
         [3001, 8012, 8010, "node.exe", "API local", "Windsurf"],
         [5173, 8005, 8005, "node.exe", "Vite · Portafolio", "VS Code"],
         [5432, 8015, 8015, "postgres.exe", null, null, "PostgreSQL"],
@@ -594,7 +603,7 @@ export async function invokeCmd(cmd, args = {}) {
       ].filter(([,pid]) => !stoppedMockPids.has(pid) && (args.includeAll || pid !== 8111))
        .map(([port, pid, groupPid, processName, commandHint, parentName, serviceName]) => ({
           port, pid, groupPid, processName, commandHint, parentName, serviceName, startedAt: String(pid),
-          canStop: !serviceName, isDev: pid !== 8111, localAddr: "127.0.0.1", protocol: "TCP",
+          canStop: pid !== 8111, isDev: pid !== 8111, localAddr: "127.0.0.1", protocol: "TCP",
           url: "http://localhost:" + port,
        }));
     case "list_system_tray_items":

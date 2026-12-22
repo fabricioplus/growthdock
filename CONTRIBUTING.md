@@ -8,7 +8,7 @@ Para proponer un cambio, crea una rama en tu copia del repositorio. Incluye una 
 
 ## Primeros pasos
 
-Para compilar en Windows x64 necesitas Microsoft Edge WebView2 Runtime, Rust estable con la cadena de herramientas MSVC y Visual Studio Build Tools con la carga de trabajo **Desarrollo para el escritorio con C++** y un SDK de Windows.
+Para compilar en Windows x64 necesitas Microsoft Edge WebView2 Runtime, Rust 1.100 o posterior con la cadena de herramientas MSVC y Visual Studio Build Tools con la carga de trabajo **Desarrollo para el escritorio con C++** y un SDK de Windows. El monitor de IA usa `CommandExt::show_window` para las consultas en segundo plano.
 
 ```powershell
 git clone https://github.com/fabricioplus/growthdock.git
@@ -40,6 +40,8 @@ python -m http.server 8080 --bind 127.0.0.1 --directory ui
 ```
 
 Abre el [dock](http://127.0.0.1:8080/index.html) o el [monitor de IA](http://127.0.0.1:8080/ai-monitor.html). En este modo las acciones sobre Windows y las integraciones con las herramientas de IA se simulan. Los ajustes de prueba se guardan en el navegador. Pulsa `Ctrl+C` en la terminal para detener el servidor.
+
+Con Playwright para Python y Chromium instalados, ejecuta `python tests/iconos.py` para verificar el encabezado de las sesiones, el bloqueo y la reorganización de iconos en los cuatro bordes. Usa `python tests/arranque.py` para comprobar el arranque y la salida si fallan los iconos o algún módulo. Ambas pruebas funcionan con datos simulados sin iniciar GrowthDock.
 
 ## Estructura del código
 

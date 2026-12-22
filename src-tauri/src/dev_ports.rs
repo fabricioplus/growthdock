@@ -15,6 +15,8 @@ pub struct DevPortEntry {
     pub is_dev: bool,
     pub url: String,
     pub service_name: Option<String>,
+    #[serde(skip)]
+    pub service_key: Option<String>,
     pub group_pid: u32,
     pub started_at: String,
     pub can_stop: bool,

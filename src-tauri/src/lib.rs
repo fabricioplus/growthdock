@@ -1,3 +1,4 @@
+mod ai_integrations;
 mod ai_monitor;
 mod config;
 mod cursor_passthrough;
@@ -16,7 +17,7 @@ mod taskbar;
 mod weather;
 mod windows_tracker;
 
-use ai_monitor::{AiSyncResult, LocalAiTelemetry};
+use ai_monitor::{AiSyncResult, LocalAiTelemetry, ScanMode};
 use chrono::Utc;
 use config::{AiSubscription, AppConfig, DockItem, DockItemKind, DockPosition, DockSettings};
 use cursor_passthrough::{DockHitRect, PassthroughState, SharedPassthrough};
@@ -42,6 +43,7 @@ pub struct AppState {
     pub config: Mutex<AppConfig>,
     pub icons: IconCache,
     pub passthrough: SharedPassthrough,
+    dock_ready: std::sync::atomic::AtomicBool,
     shortcut: Mutex<Option<shortcuts::Binding>>,
     pub installed_apps_cache: Mutex<Option<Vec<InstalledApp>>>,
     pub power_timer: SharedPowerTimer,
@@ -50,7 +52,9 @@ pub struct AppState {
 #[cfg(windows)]
 fn set_window_bounds_atomic(window: &WebviewWindow, x: i32, y: i32, w: u32, h: u32) {
     use windows_sys::Win32::Foundation::HWND;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, SWP_NOACTIVATE, SWP_NOCOPYBITS, SWP_NOZORDER,
+    };
 
     if let Ok(raw_hwnd) = window.hwnd() {
         let hwnd = raw_hwnd.0 as HWND;
@@ -62,7 +66,7 @@ fn set_window_bounds_atomic(window: &WebviewWindow, x: i32, y: i32, w: u32, h: u
                 y,
                 w as i32,
                 h as i32,
-                SWP_NOZORDER | SWP_NOACTIVATE,
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS,
             );
         }
         return;
@@ -77,65 +81,145 @@ fn set_window_bounds_atomic(window: &WebviewWindow, x: i32, y: i32, w: u32, h: u
     let _ = window.set_position(PhysicalPosition::new(x, y));
 }
 
-fn position_dock_window(window: &WebviewWindow, position: DockPosition, edge_offset_px: u32) {
-    let Ok(Some(monitor)) = window.primary_monitor() else {
-        return;
-    };
-
-    let mon_pos = monitor.position();
-    let mon_size = monitor.size();
-    let scale = monitor.scale_factor();
-    let extra = edge_offset_px.min(160) as f64;
-
-    let (x, y, w, h) = match position {
-        DockPosition::Bottom => {
-            let h = ((380.0 + extra) * scale).round() as u32;
-            let w = mon_size.width;
-            (
-                mon_pos.x,
-                mon_pos.y + (mon_size.height as i32) - (h as i32),
-                w,
-                h,
-            )
-        }
-        DockPosition::Top => {
-            let h = ((380.0 + extra) * scale).round() as u32;
-            let w = mon_size.width;
-            (mon_pos.x, mon_pos.y, w, h)
-        }
-        DockPosition::Left => {
-            let w = ((380.0 + extra) * scale).round() as u32;
-            let h = mon_size.height;
-            (mon_pos.x, mon_pos.y, w, h)
-        }
-        DockPosition::Right => {
-            let w = ((380.0 + extra) * scale).round() as u32;
-            let h = mon_size.height;
-            (
-                mon_pos.x + (mon_size.width as i32) - (w as i32),
-                mon_pos.y,
-                w,
-                h,
-            )
-        }
-    };
-
-    set_window_bounds_atomic(window, x, y, w, h);
+// El área de trabajo del dock conserva el mismo tamaño al abrir un panel.
+// La región limita el dibujo y los clics al borde cuando no hay un modal.
+fn dock_region(
+    size: [u32; 2],
+    scale: f64,
+    position: DockPosition,
+    edge_offset_px: u32,
+) -> [i32; 4] {
+    let [w, h] = size.map(|n| n as i32);
+    // Los menús se distribuyen en 480 px CSS. Reservar otros 80 para el
+    // escalado de WebView2 y la sombra, sin ampliar la zona de captura del ratón.
+    let span = ((560 + edge_offset_px.min(160)) as f64 * scale).ceil() as i32;
+    match position {
+        DockPosition::Bottom => [0, (h - span).max(0), w, h],
+        DockPosition::Top => [0, 0, w, span.min(h)],
+        DockPosition::Left => [0, 0, span.min(w), h],
+        DockPosition::Right => [(w - span).max(0), 0, w, h],
+    }
 }
 
-fn position_dock_window_fullscreen(window: &WebviewWindow) {
-    let Ok(Some(monitor)) = window.primary_monitor() else {
+#[cfg(windows)]
+fn set_dock_region(window: &WebviewWindow, bounds: Option<[i32; 4]>) -> bool {
+    window
+        .hwnd()
+        .is_ok_and(|hwnd| apply_dock_region(hwnd.0 as _, bounds))
+}
+
+#[cfg(windows)]
+fn apply_dock_region(hwnd: windows_sys::Win32::Foundation::HWND, bounds: Option<[i32; 4]>) -> bool {
+    use windows_sys::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn};
+
+    unsafe {
+        let region = if let Some([left, top, right, bottom]) = bounds {
+            let region = CreateRectRgn(left, top, right, bottom);
+            if region.is_null() {
+                return false;
+            }
+            region
+        } else {
+            std::ptr::null_mut()
+        };
+        // Win32 adquiere la región solo si SetWindowRgn tiene éxito.
+        if SetWindowRgn(hwnd, region, 1) != 0 {
+            return true;
+        }
+        if !region.is_null() {
+            DeleteObject(region);
+        }
+        false
+    }
+}
+
+#[cfg(not(windows))]
+fn set_dock_region(_window: &WebviewWindow, _bounds: Option<[i32; 4]>) -> bool {
+    false
+}
+
+#[derive(serde::Serialize)]
+struct PanelViewport {
+    size: [u32; 2],
+    resized: bool,
+}
+
+// El recorte de Win32 no cambia el área cliente. WebView2 puede conservar
+// las dimensiones anteriores tras un cambio de resolución o de escala.
+fn sync_panel_viewport(window: &WebviewWindow, fallback: [u32; 2], resized: bool) -> PanelViewport {
+    let client = window
+        .inner_size()
+        .ok()
+        .filter(|s| s.width > 0 && s.height > 0);
+    let Some(client) = client else {
+        return PanelViewport {
+            size: fallback,
+            resized: true,
+        };
+    };
+    let webview = window.as_ref();
+    let out_of_sync = cfg!(windows) && webview.size().is_ok_and(|size| size != client);
+    if out_of_sync {
+        if let Err(err) = webview.set_bounds(tauri::Rect {
+            position: PhysicalPosition::new(0, 0).into(),
+            size: client.into(),
+        }) {
+            logger::warn(
+                "diagnostic",
+                format!("No se pudo sincronizar el área del panel con WebView2: {err}"),
+            );
+        }
+    }
+    PanelViewport {
+        size: [client.width, client.height],
+        resized: resized || out_of_sync,
+    }
+}
+
+fn position_dock_window(
+    window: &WebviewWindow,
+    position: DockPosition,
+    edge_offset_px: u32,
+    overlay: bool,
+) -> Option<PanelViewport> {
+    let monitor = window.primary_monitor().ok()??;
+    let origin = monitor.position();
+    let size = [monitor.size().width, monitor.size().height];
+    let bounds = dock_region(size, monitor.scale_factor(), position, edge_offset_px);
+    let clipped = set_dock_region(window, (!overlay).then_some(bounds));
+    if cfg!(windows) && overlay && !clipped {
+        return None;
+    }
+    // Si Windows rechaza el recorte, conservar el modo de franja pequeña.
+    let (x, y, w, h) = if !clipped && !overlay {
+        let [l, t, r, b] = bounds;
+        (origin.x + l, origin.y + t, (r - l) as u32, (b - t) as u32)
+    } else {
+        (origin.x, origin.y, size[0], size[1])
+    };
+    let current = cursor_passthrough::get_window_screen_rect(window);
+    let resized = current.is_none_or(|(_, _, cw, ch)| (cw, ch) != (w as i32, h as i32));
+    if current != Some((x, y, w as i32, h as i32)) {
+        set_window_bounds_atomic(window, x, y, w, h);
+    }
+    Some(sync_panel_viewport(window, [w, h], resized))
+}
+
+// Leer la configuración actual al ejecutar el ajuste, por si se abrió un
+// panel entre la detección del borde y la restauración de la ventana.
+fn sync_dock_layout(window: &WebviewWindow) {
+    let state = window.state::<AppState>();
+    let Ok((position, offset)) = state
+        .config
+        .lock()
+        .map(|cfg| (cfg.settings.position, cfg.settings.edge_offset_px))
+    else {
         return;
     };
-    let mon_pos = monitor.position();
-    let mon_size = monitor.size();
-    set_window_bounds_atomic(
-        window,
-        mon_pos.x,
-        mon_pos.y,
-        mon_size.width,
-        mon_size.height,
-    );
+    let Ok(overlay) = state.passthrough.lock().map(|pt| pt.modal_open) else {
+        return;
+    };
+    position_dock_window(window, position, offset, overlay);
 }
 
 fn emit_to_visible_ai_monitor<S: serde::Serialize + Clone>(
@@ -198,6 +282,7 @@ fn save_settings(
     app: AppHandle,
     state: State<'_, AppState>,
     settings: DockSettings,
+    ai_providers: Option<Vec<String>>,
 ) -> Result<AppConfig, String> {
     let mut cfg = state
         .config
@@ -223,6 +308,26 @@ fn save_settings(
     };
     let mut updated = cfg.clone();
     updated.settings = settings.clone();
+    if let Some(providers) = ai_providers {
+        if providers
+            .iter()
+            .any(|id| !config::AI_PROVIDERS.contains(&id.as_str()))
+        {
+            return Err("Medidor desconocido".into());
+        }
+        if updated.subscriptions.is_empty() {
+            updated.subscriptions = config::default_subscriptions();
+        }
+        for sub in &mut updated.subscriptions {
+            if config::AI_PROVIDERS.contains(&sub.provider.as_str()) {
+                let enabled = providers.contains(&sub.provider);
+                if enabled && !sub.enabled {
+                    sub.auto_track_local = true;
+                }
+                sub.enabled = enabled;
+            }
+        }
+    }
     config::save_config(&updated)?;
     if let Some(next) = replacement {
         *binding = next;
@@ -233,6 +338,7 @@ fn save_settings(
 
     let is_modal_open = if let Ok(mut pt) = state.passthrough.lock() {
         pt.auto_hide = settings.auto_hide;
+        pt.outside_click_mode = settings.outside_click_mode;
         pt.mouse_button = settings.dock_mouse_button;
         pt.auto_hide_delay_ms = settings.auto_hide_delay_ms;
         pt.always_on_top = settings.always_on_top;
@@ -242,17 +348,21 @@ fn save_settings(
         false
     };
 
-    if let Some(dock_win) = app.get_webview_window("dock") {
-        if pos_changed && !is_modal_open {
-            position_dock_window(&dock_win, settings.position, settings.edge_offset_px);
-        }
-        if topmost_changed {
-            cursor_passthrough::apply_window_topmost(&dock_win, settings.always_on_top);
-        }
-    }
-
     if taskbar_changed {
         let _ = taskbar::set_taskbar_hidden(settings.hide_windows_taskbar);
+    }
+    if let Some(dock_win) = app.get_webview_window("dock") {
+        if taskbar_changed || (pos_changed && !is_modal_open) {
+            position_dock_window(
+                &dock_win,
+                settings.position,
+                settings.edge_offset_px,
+                is_modal_open,
+            );
+        }
+        if topmost_changed && !is_modal_open {
+            cursor_passthrough::apply_window_topmost(&dock_win, settings.always_on_top);
+        }
     }
 
     if let Some(ai_win) = app.get_webview_window("ai-monitor") {
@@ -263,6 +373,18 @@ fn save_settings(
     drop(cfg);
     broadcast_config_change(&app, &cloned);
     Ok(cloned)
+}
+
+// El bloqueo permite editar, quitar y añadir accesos al final.
+fn keeps_icon_order(previous: &[DockItem], next: &[DockItem]) -> bool {
+    let positions: std::collections::HashMap<_, _> = previous
+        .iter()
+        .enumerate()
+        .map(|(index, item)| (&item.id, index))
+        .collect();
+    next.iter()
+        .map(|item| positions.get(&item.id).copied().unwrap_or(usize::MAX))
+        .is_sorted()
 }
 
 #[tauri::command]
@@ -276,6 +398,9 @@ fn save_dock_items(
         .lock()
         .map_err(|_| "Error accediendo a la configuración".to_string())?;
     let mut updated = cfg.clone();
+    if cfg.settings.icons_locked && !keeps_icon_order(&cfg.items, &items) {
+        return Err("Desbloquea los iconos para cambiar su posición.".into());
+    }
     updated.items = items;
     config::save_config(&updated)?;
     *cfg = updated;
@@ -383,8 +508,16 @@ async fn pick_path_dialog(mode: String) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-fn extract_icon(state: State<'_, AppState>, path: String, hwnd: Option<isize>) -> Option<String> {
-    state.icons.get_icon_data_url_with_hwnd(&path, hwnd)
+async fn extract_icon(app: AppHandle, path: String, hwnd: Option<isize>) -> Option<String> {
+    // El shell puede esperar a un disco o a otra aplicación. Mantener libre el hilo de Windows.
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<AppState>()
+            .icons
+            .get_icon_data_url_with_hwnd(&path, hwnd)
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 #[tauri::command]
@@ -411,8 +544,10 @@ fn list_installed_apps(state: State<'_, AppState>, refresh: Option<bool>) -> Vec
 }
 
 #[tauri::command]
-fn get_running_windows() -> Vec<RunningWindow> {
-    windows_tracker::list_running_windows()
+async fn get_running_windows() -> Result<Vec<RunningWindow>, String> {
+    tauri::async_runtime::spawn_blocking(windows_tracker::list_running_windows)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -428,8 +563,10 @@ fn close_window(hwnd: isize) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn get_system_metrics() -> SystemMetrics {
-    windows_tracker::get_system_metrics()
+async fn get_system_metrics() -> Result<SystemMetrics, String> {
+    tauri::async_runtime::spawn_blocking(windows_tracker::get_system_metrics)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -449,6 +586,9 @@ fn set_taskbar_hidden(
         let _ = config::save_config(&cfg);
         let cloned = cfg.clone();
         drop(cfg);
+        if let Some(window) = app.get_webview_window("dock") {
+            sync_dock_layout(&window);
+        }
         broadcast_config_change(&app, &cloned);
     }
     Ok(hidden)
@@ -492,16 +632,25 @@ fn set_mouse_capture(
 fn update_hit_rect(
     state: State<'_, AppState>,
     rect: DockHitRect,
+    surface_rect: Option<DockHitRect>,
     popover_rect: Option<DockHitRect>,
-    modal_open: bool,
+    menu_open: bool,
+    dragging_icon: bool,
+    keyboard_ordering: bool,
 ) -> Result<(), String> {
     let mut pt = state
         .passthrough
         .lock()
         .map_err(|_| "Error actualizando zona interactiva".to_string())?;
     pt.rect = rect;
-    pt.popover_rect = popover_rect;
-    pt.modal_open = modal_open;
+    pt.surface_rect = surface_rect;
+    // Un mensaje de un fotograma anterior no debe reabrir una interacción oculta.
+    if cursor_passthrough::is_dock_currently_visible() {
+        pt.popover_rect = popover_rect;
+        pt.dragging_icon = dragging_icon;
+        pt.keyboard_ordering = keyboard_ordering;
+        pt.menu_open = menu_open;
+    }
     Ok(())
 }
 
@@ -510,14 +659,7 @@ fn set_modal_overlay_mode(
     app: AppHandle,
     state: State<'_, AppState>,
     active: bool,
-) -> Result<(), String> {
-    if let Ok(mut pt) = state.passthrough.lock() {
-        pt.modal_open = active;
-        if !active {
-            pt.mouse_capture = None;
-        }
-    }
-
+) -> Result<Option<PanelViewport>, String> {
     let (pos, offset, always_on_top) = state
         .config
         .lock()
@@ -531,18 +673,25 @@ fn set_modal_overlay_mode(
         .unwrap_or((DockPosition::Bottom, 12, true));
 
     if let Some(dock_win) = app.get_webview_window("dock") {
+        let target = position_dock_window(&dock_win, pos, offset, active);
+        if active && target.is_none() {
+            return Err("No se pudo ampliar la región visible del dock.".into());
+        }
+        if let Ok(mut pt) = state.passthrough.lock() {
+            pt.modal_open = active;
+            if !active {
+                pt.mouse_capture = None;
+            }
+        }
         if active {
-            position_dock_window_fullscreen(&dock_win);
-            let _ = dock_win.set_ignore_cursor_events(false);
             cursor_passthrough::apply_window_topmost(&dock_win, true);
             let _ = dock_win.set_focus();
         } else {
-            position_dock_window(&dock_win, pos, offset);
-            cursor_passthrough::disable_dwm_window_border(&dock_win);
             cursor_passthrough::apply_window_topmost(&dock_win, always_on_top);
         }
+        return Ok(target);
     }
-    Ok(())
+    Err("No se encontró la ventana del dock.".into())
 }
 
 #[tauri::command]
@@ -703,7 +852,7 @@ fn reset_subscription_window(
 async fn scan_local_ai_telemetry(
     state: State<'_, AppState>,
 ) -> Result<Vec<LocalAiTelemetry>, String> {
-    scan_enabled_providers(&state, false).await
+    scan_enabled_providers(&state, ScanMode::Local).await
 }
 
 fn subscription_snapshot(state: &AppState) -> Result<Vec<AiSubscription>, String> {
@@ -716,11 +865,11 @@ fn subscription_snapshot(state: &AppState) -> Result<Vec<AiSubscription>, String
 
 async fn scan_enabled_providers(
     state: &AppState,
-    force: bool,
+    mode: ScanMode,
 ) -> Result<Vec<LocalAiTelemetry>, String> {
     let subs = subscription_snapshot(state)?;
     // El acceso al disco y los CLI no debe bloquear la interfaz ni el mutex de configuración.
-    tauri::async_runtime::spawn_blocking(move || ai_monitor::scan_local_telemetry(&subs, force))
+    tauri::async_runtime::spawn_blocking(move || ai_monitor::scan_local_telemetry(&subs, mode))
         .await
         .map_err(|e| format!("Error consultando las suscripciones: {e}"))
 }
@@ -728,9 +877,9 @@ async fn scan_enabled_providers(
 async fn refresh_subscriptions(
     app: AppHandle,
     state: State<'_, AppState>,
-    force: bool,
+    mode: ScanMode,
 ) -> Result<AiSyncResult, String> {
-    let telemetry = scan_enabled_providers(&state, force).await?;
+    let telemetry = scan_enabled_providers(&state, mode).await?;
     let mut cfg = state
         .config
         .lock()
@@ -751,8 +900,17 @@ async fn refresh_subscriptions(
 }
 
 #[tauri::command]
-async fn sync_ai_now(app: AppHandle, state: State<'_, AppState>) -> Result<AiSyncResult, String> {
-    refresh_subscriptions(app, state, true).await
+async fn sync_ai_now(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    manual: bool,
+) -> Result<AiSyncResult, String> {
+    let mode = if manual {
+        ScanMode::Manual
+    } else {
+        ScanMode::Local
+    };
+    refresh_subscriptions(app, state, mode).await
 }
 
 fn edit_subscriptions(
@@ -788,7 +946,7 @@ async fn toggle_ai_auto_sync(
         sub.auto_track_local = enabled;
         Ok(())
     })?;
-    refresh_subscriptions(app, state, false).await
+    refresh_subscriptions(app, state, ScanMode::Local).await
 }
 
 #[tauri::command]
@@ -797,7 +955,7 @@ async fn install_claude_bridge(
     state: State<'_, AppState>,
 ) -> Result<AiSyncResult, String> {
     ai_monitor::install_claude_statusline_bridge()?;
-    refresh_subscriptions(app, state, false).await
+    refresh_subscriptions(app, state, ScanMode::Local).await
 }
 
 #[tauri::command]
@@ -806,7 +964,7 @@ async fn uninstall_claude_bridge(
     state: State<'_, AppState>,
 ) -> Result<AiSyncResult, String> {
     ai_monitor::uninstall_claude_statusline_bridge()?;
-    refresh_subscriptions(app, state, false).await
+    refresh_subscriptions(app, state, ScanMode::Local).await
 }
 
 #[tauri::command]
@@ -815,7 +973,7 @@ async fn install_gemini_bridge(
     state: State<'_, AppState>,
 ) -> Result<AiSyncResult, String> {
     ai_monitor::install_gemini_cli_bridge()?;
-    refresh_subscriptions(app, state, false).await
+    refresh_subscriptions(app, state, ScanMode::Local).await
 }
 
 #[tauri::command]
@@ -824,26 +982,31 @@ async fn uninstall_gemini_bridge(
     state: State<'_, AppState>,
 ) -> Result<AiSyncResult, String> {
     ai_monitor::uninstall_gemini_cli_bridge()?;
-    refresh_subscriptions(app, state, false).await
+    refresh_subscriptions(app, state, ScanMode::Local).await
 }
 
 #[tauri::command]
-async fn apply_ai_plan_preset(
+async fn configure_ai_integration(
     app: AppHandle,
     state: State<'_, AppState>,
-    subscription_id: String,
-    preset_id: String,
+    provider: String,
+    enabled: bool,
 ) -> Result<AiSyncResult, String> {
-    edit_subscriptions(&app, &state, |subs| {
-        ai_monitor::apply_plan_preset(subs, &subscription_id, &preset_id)?;
-        Ok(())
-    })?;
-    refresh_subscriptions(app, state, false).await
+    ai_integrations::edit(&provider, enabled)?;
+    refresh_subscriptions(app, state, ScanMode::Local).await
 }
 
 #[tauri::command]
-fn open_ai_terminal(provider: String) -> Result<(), String> {
-    ai_monitor::open_provider_terminal(&provider)
+async fn record_google_quota(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    provider: String,
+    entries: Vec<ai_integrations::Reading>,
+) -> Result<AiSyncResult, String> {
+    edit_subscriptions(&app, &state, |subs| {
+        ai_integrations::record(subs, &provider, entries)
+    })?;
+    refresh_subscriptions(app, state, ScanMode::Local).await
 }
 
 #[tauri::command]
@@ -886,8 +1049,10 @@ fn get_power_timer_status(state: State<'_, AppState>) -> PowerTimerStatus {
 }
 
 #[tauri::command]
-fn list_power_plans() -> Vec<PowerPlan> {
-    power::list_power_plans()
+async fn list_power_plans() -> Result<Vec<PowerPlan>, String> {
+    tauri::async_runtime::spawn_blocking(power::list_power_plans)
+        .await
+        .map_err(|e| format!("Error consultando los planes de energía: {e}"))
 }
 
 #[tauri::command]
@@ -956,8 +1121,10 @@ fn kill_dev_port(pid: u32) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn list_system_tray_items() -> SystemTraySnapshot {
-    system_tray::list_system_tray_snapshot()
+async fn list_system_tray_items() -> Result<SystemTraySnapshot, String> {
+    tauri::async_runtime::spawn_blocking(system_tray::list_system_tray_snapshot)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1041,8 +1208,10 @@ fn open_logs_folder() -> Result<(), String> {
 }
 
 #[tauri::command]
-fn get_local_icon_pack_bundle() -> LocalIconPackBundle {
-    icon_packs::get_local_icon_pack_bundle()
+async fn get_local_icon_pack_bundle() -> Result<LocalIconPackBundle, String> {
+    tauri::async_runtime::spawn_blocking(icon_packs::get_local_icon_pack_bundle)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1094,6 +1263,40 @@ fn open_icon_packs_folder() -> Result<(), String> {
     let dir = icon_packs::icon_packs_dir();
     let _ = std::fs::create_dir_all(&dir);
     windows_tracker::launch_target(&dir.to_string_lossy(), None)
+}
+
+// Solo reemplazar la barra de Windows cuando la interfaz local ya tiene controles operativos.
+// Un reintento de la página no debe crear otro hilo de seguimiento del cursor.
+#[tauri::command]
+fn dock_ready(window: WebviewWindow, state: State<'_, AppState>) {
+    if window.label() != "dock" {
+        return;
+    }
+    if state
+        .dock_ready
+        .swap(true, std::sync::atomic::Ordering::AcqRel)
+    {
+        cursor_passthrough::emit_reveal(
+            &window,
+            cursor_passthrough::is_dock_currently_visible(),
+            false,
+        );
+        return;
+    }
+    let hide = state
+        .config
+        .lock()
+        .is_ok_and(|cfg| cfg.settings.hide_windows_taskbar);
+    if hide && !taskbar::is_taskbar_hidden() {
+        let _ = taskbar::set_taskbar_hidden(true);
+    }
+    // El cambio de la barra de Windows modifica el área de trabajo después
+    // de setup. Sincronizar también el recorte y WebView2 antes del primer sondeo.
+    sync_dock_layout(&window);
+    cursor_passthrough::spawn_cursor_passthrough_loop(
+        window.app_handle().clone(),
+        state.passthrough.clone(),
+    );
 }
 
 #[tauri::command]
@@ -1169,7 +1372,10 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
             "toggle-dock" => {
                 if let Some(state) = app.try_state::<AppState>() {
                     if let Ok(mut pt) = state.passthrough.lock() {
-                        if pt.dock_revealed && !pt.manually_hidden && !pt.modal_open {
+                        if cursor_passthrough::is_dock_currently_visible()
+                            && !pt.manually_hidden
+                            && !pt.modal_open
+                        {
                             pt.manually_hidden = true;
                         } else {
                             pt.manually_hidden = false;
@@ -1189,29 +1395,10 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
             "suspend-pc" => {
                 let _ = power::suspend_system();
             }
-            "toggle-taskbar" => {
-                let next = !taskbar::is_taskbar_hidden();
-                let _ = taskbar::set_taskbar_hidden(next);
+            "toggle-taskbar" | "restore-taskbar" => {
+                let next = event.id().as_ref() == "toggle-taskbar" && !taskbar::is_taskbar_hidden();
                 if let Some(state) = app.try_state::<AppState>() {
-                    if let Ok(mut cfg) = state.config.lock() {
-                        cfg.settings.hide_windows_taskbar = next;
-                        let _ = config::save_config(&cfg);
-                        let cloned = cfg.clone();
-                        drop(cfg);
-                        broadcast_config_change(app, &cloned);
-                    }
-                }
-            }
-            "restore-taskbar" => {
-                let _ = taskbar::set_taskbar_hidden(false);
-                if let Some(state) = app.try_state::<AppState>() {
-                    if let Ok(mut cfg) = state.config.lock() {
-                        cfg.settings.hide_windows_taskbar = false;
-                        let _ = config::save_config(&cfg);
-                        let cloned = cfg.clone();
-                        drop(cfg);
-                        broadcast_config_change(app, &cloned);
-                    }
+                    let _ = set_taskbar_hidden(app.clone(), state, next);
                 }
             }
             "quit" => {
@@ -1259,19 +1446,15 @@ fn spawn_auto_reset_watcher(app: AppHandle) {
                 continue;
             };
 
-            // MODO JUEGO / PANTALLA COMPLETA: JAMÁS escanear disco ni lanzar CLIs en segundo plano
-            // (0 micro-cortes, 0 parpadeos de terminal, 0 robos de foco en Dota 2 o cualquier juego).
-            let in_fullscreen = windows_tracker::is_fullscreen_app_active();
-
-            // Cada 30s revisar archivos locales ligeros (y RPC solo si hubo actividad nueva o pasaron >=15 min)
-            let do_full_sync = !in_fullscreen && tick.is_multiple_of(3);
-            let scanned_tel = if do_full_sync {
-                subscription_snapshot(&state)
-                    .ok()
-                    .map(|subs| ai_monitor::scan_local_telemetry(&subs, false))
-            } else {
-                None
-            };
+            // Cada 30 s leer solo archivos y cachés, salvo durante pantalla completa.
+            let scanned_tel =
+                if tick.is_multiple_of(3) && !windows_tracker::is_fullscreen_app_active() {
+                    subscription_snapshot(&state)
+                        .ok()
+                        .map(|subs| ai_monitor::scan_local_telemetry(&subs, ScanMode::Local))
+                } else {
+                    None
+                };
 
             let updated_subs = if let Ok(mut cfg) = state.config.lock() {
                 if let Some(ref tel) = scanned_tel {
@@ -1308,22 +1491,17 @@ fn spawn_auto_reset_watcher(app: AppHandle) {
 fn acquire_single_instance_guard() -> Option<*mut std::ffi::c_void> {
     use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
     use windows_sys::Win32::System::Threading::CreateMutexW;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        FindWindowW, SetForegroundWindow, ShowWindow, SW_SHOW,
-    };
 
+    let reveal = shortcuts::instance_event();
     let mutex_name: Vec<u16> = "Local\\GrowthDock_SingleInstance_v1\0"
         .encode_utf16()
         .collect();
     unsafe {
         let handle = CreateMutexW(std::ptr::null(), 1, mutex_name.as_ptr());
         if !handle.is_null() && GetLastError() == ERROR_ALREADY_EXISTS {
-            // Ya hay una instancia abierta: traerla al frente y salir sin error de WebView2
-            let title: Vec<u16> = "GrowthDock\0".encode_utf16().collect();
-            let existing = FindWindowW(std::ptr::null(), title.as_ptr());
-            if !existing.is_null() {
-                ShowWindow(existing, SW_SHOW);
-                SetForegroundWindow(existing);
+            // La instancia activa procesa la petición igual que un atajo del usuario.
+            if !reveal.is_null() {
+                windows_sys::Win32::System::Threading::SetEvent(reveal);
             }
             return None;
         }
@@ -1336,6 +1514,9 @@ fn acquire_single_instance_guard() -> Option<*mut std::ffi::c_void> {
     Some(std::ptr::null_mut())
 }
 
+pub fn run_google_meter(flag: &str) {
+    ai_monitor::run_google_meter(flag);
+}
 pub fn run_claude_statusline_bridge() {
     ai_monitor::run_claude_statusline_bridge();
 }
@@ -1363,6 +1544,7 @@ pub fn run() {
 
     let initial_passthrough = Arc::new(Mutex::new(PassthroughState {
         auto_hide: initial_cfg.settings.auto_hide,
+        outside_click_mode: initial_cfg.settings.outside_click_mode,
         mouse_button: initial_cfg.settings.dock_mouse_button,
         auto_hide_delay_ms: initial_cfg.settings.auto_hide_delay_ms,
         always_on_top: initial_cfg.settings.always_on_top,
@@ -1381,7 +1563,8 @@ pub fn run() {
         shortcut: Mutex::new(shortcut),
         config: Mutex::new(initial_cfg.clone()),
         icons: IconCache::new(),
-        passthrough: initial_passthrough.clone(),
+        passthrough: initial_passthrough,
+        dock_ready: std::sync::atomic::AtomicBool::new(false),
         installed_apps_cache: Mutex::new(None),
         power_timer: power_timer.clone(),
     };
@@ -1423,8 +1606,8 @@ pub fn run() {
             uninstall_claude_bridge,
             install_gemini_bridge,
             uninstall_gemini_bridge,
-            apply_ai_plan_preset,
-            open_ai_terminal,
+            configure_ai_integration,
+            record_google_quota,
             run_power_action,
             schedule_power_timer,
             cancel_power_timer,
@@ -1448,6 +1631,7 @@ pub fn run() {
             sync_local_icon_pack,
             cache_single_dashboard_icon,
             open_icon_packs_folder,
+            dock_ready,
             quit_app,
         ])
         .setup(move |app| {
@@ -1462,6 +1646,10 @@ pub fn run() {
                     taskbar::diagnostic_summary()
                 ),
             );
+            #[cfg(windows)]
+            if initial_cfg.settings.hide_windows_taskbar && !windows_tracker::is_fullscreen_app_active() {
+                taskbar::recover_hidden_taskbar();
+            }
             setup_tray(app)?;
 
             if let Some(dock_win) = app.get_webview_window("dock") {
@@ -1470,6 +1658,7 @@ pub fn run() {
                     &dock_win,
                     initial_cfg.settings.position,
                     initial_cfg.settings.edge_offset_px,
+                    false,
                 );
                 cursor_passthrough::apply_window_topmost(
                     &dock_win,
@@ -1483,14 +1672,6 @@ pub fn run() {
                 hide_ai_monitor_window(&ai_win);
             }
 
-            if initial_cfg.settings.hide_windows_taskbar {
-                let _ = taskbar::set_taskbar_hidden(true);
-            }
-
-            cursor_passthrough::spawn_cursor_passthrough_loop(
-                app.handle().clone(),
-                initial_passthrough.clone(),
-            );
             spawn_auto_reset_watcher(app.handle().clone());
             power::spawn_power_timer_watcher(app.handle().clone(), power_timer.clone());
             windows_tracker::set_gpu_sampler_enabled(initial_cfg.settings.show_gpu_docklet);
@@ -1507,6 +1688,10 @@ pub fn run() {
                     .map(|p| p.to_string_lossy().to_string())
                     .collect();
                 let _ = window.emit("dock-files-dropped", str_paths);
+            }
+            WindowEvent::CloseRequested { api, .. } if window.label() == "dock" => {
+                api.prevent_close();
+                quit_app(window.app_handle().clone());
             }
             WindowEvent::CloseRequested { api, .. } if window.label() == "ai-monitor" => {
                 api.prevent_close();
@@ -1527,4 +1712,90 @@ pub fn run() {
             logger::shutdown();
         }
     });
+}
+
+#[cfg(test)]
+mod dock_window_tests {
+    use super::*;
+
+    #[test]
+    fn locked_order_blocks_moves_and_allows_edits_and_appends() {
+        let original = config::default_dock_items();
+        let mut next = original.clone();
+        next.swap(0, 1);
+        assert!(!keeps_icon_order(&original, &next));
+        next.remove(0);
+        next[0].name = "Otro nombre".into();
+        assert!(keeps_icon_order(&original, &next));
+        let mut added = next[0].clone();
+        added.id = "new-access".into();
+        next.push(added);
+        assert!(keeps_icon_order(&original, &next));
+        next.rotate_right(1);
+        assert!(!keeps_icon_order(&original, &next));
+    }
+
+    #[test]
+    fn strip_respects_all_edges_scale_and_monitor_limits() {
+        use DockPosition::*;
+        let size = [3440, 1440];
+        assert_eq!(dock_region(size, 1.0, Bottom, 32), [0, 848, 3440, 1440]);
+        assert_eq!(dock_region(size, 1.25, Top, 12), [0, 0, 3440, 715]);
+        assert_eq!(dock_region(size, 1.5, Left, 12), [0, 0, 858, 1440]);
+        assert_eq!(dock_region(size, 1.5, Right, 12), [2582, 0, 3440, 1440]);
+        for side in [Left, Right, Top, Bottom] {
+            assert_eq!(dock_region([412, 390], 2.0, side, 160), [0, 0, 412, 390]);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn clipping_and_revealing_a_real_window_does_not_resize_it() {
+        use std::ptr::null_mut;
+        use windows_sys::Win32::Foundation::RECT;
+        use windows_sys::Win32::Graphics::Gdi::GetWindowRgnBox;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, GetWindowRect, WS_POPUP,
+        };
+        // Ventana de prueba sin WS_VISIBLE. No se muestra ni se activa en el escritorio.
+        unsafe {
+            let hwnd = CreateWindowExW(
+                0,
+                windows_sys::w!("STATIC"),
+                std::ptr::null(),
+                WS_POPUP,
+                0,
+                0,
+                1280,
+                800,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+            );
+            assert!(!hwnd.is_null());
+            let mut rect: RECT = std::mem::zeroed();
+            let bounds = |r: RECT| [r.left, r.top, r.right, r.bottom];
+            assert_ne!(GetWindowRect(hwnd, &mut rect), 0);
+            let original = bounds(rect);
+            for side in [
+                DockPosition::Bottom,
+                DockPosition::Top,
+                DockPosition::Left,
+                DockPosition::Right,
+            ] {
+                let strip = dock_region([1280, 800], 1.0, side, 12);
+                assert!(apply_dock_region(hwnd, Some(strip)));
+                assert_ne!(GetWindowRgnBox(hwnd, &mut rect), 0);
+                assert_eq!(bounds(rect), strip);
+                assert_ne!(GetWindowRect(hwnd, &mut rect), 0);
+                assert_eq!(bounds(rect), original);
+                assert!(apply_dock_region(hwnd, None));
+                assert_eq!(GetWindowRgnBox(hwnd, &mut rect), 0);
+                assert_ne!(GetWindowRect(hwnd, &mut rect), 0);
+                assert_eq!(bounds(rect), original);
+            }
+            DestroyWindow(hwnd);
+        }
+    }
 }

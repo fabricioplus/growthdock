@@ -840,7 +840,8 @@ export function getProviderSvg(provider) {
   const key = (provider || "custom").toLowerCase();
   if (key === "claude-code" || key === "claude") return SVG_MAP.get("claude");
   if (key === "codex" || key === "openai") return SVG_MAP.get("codex");
-  if (key === "gemini" || key === "google") return SVG_MAP.get("gemini");
+  if (key === "antigravity") return SVG_MAP.get("antigravity");
+  if (key === "gemini" || key === "gemini-chat" || key === "google") return SVG_MAP.get("gemini");
   return SVG_MAP.get("custom");
 }
 

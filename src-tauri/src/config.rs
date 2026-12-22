@@ -1,4 +1,3 @@
-use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -76,6 +75,15 @@ pub struct DockItem {
     pub kind: DockItemKind,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum OutsideClickMode {
+    Classic,
+    #[default]
+    Smart,
+    Immediate,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DockSettings {
@@ -98,6 +106,8 @@ pub struct DockSettings {
     #[serde(default)]
     pub auto_hide: bool,
     #[serde(default)]
+    pub outside_click_mode: OutsideClickMode,
+    #[serde(default)]
     pub dock_shortcut: String,
     #[serde(default)]
     pub dock_mouse_button: crate::shortcuts::MouseTrigger,
@@ -113,6 +123,8 @@ pub struct DockSettings {
     pub show_running_apps: bool,
     #[serde(default = "default_true")]
     pub merge_pinned_running: bool,
+    #[serde(default)]
+    pub icons_locked: bool,
     #[serde(default)]
     pub window_grouping: WindowGroupingMode,
     #[serde(default = "default_true")]
@@ -211,6 +223,7 @@ impl Default for DockSettings {
             magnification: default_magnification(),
             magnification_radius: default_magnification_radius(),
             auto_hide: false,
+            outside_click_mode: OutsideClickMode::default(),
             dock_shortcut: String::new(),
             dock_mouse_button: crate::shortcuts::MouseTrigger::Off,
             auto_hide_delay_ms: default_auto_hide_delay_ms(),
@@ -219,6 +232,7 @@ impl Default for DockSettings {
             show_reflections: true,
             show_running_apps: true,
             merge_pinned_running: true,
+            icons_locked: false,
             window_grouping: WindowGroupingMode::Stacked,
             show_running_badge: true,
             show_clock_docklet: true,
@@ -263,6 +277,12 @@ pub struct UsageWindow {
 pub struct AiSubscription {
     pub id: String,
     pub provider: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub measured_at: Option<String>,
+    #[serde(default)]
+    pub measurement_source: String,
     pub name: String,
     pub plan_name: String,
     pub accent_color: String,
@@ -405,111 +425,120 @@ pub fn default_dock_items() -> Vec<DockItem> {
     items
 }
 
-pub fn default_subscriptions() -> Vec<AiSubscription> {
-    let now = Utc::now();
-    let in_5h = (now + Duration::hours(5)).to_rfc3339();
-    let in_24h = (now + Duration::hours(24)).to_rfc3339();
-    let in_7d = (now + Duration::days(7)).to_rfc3339();
-    let in_30d = (now + Duration::days(30)).to_rfc3339();
+pub const AI_PROVIDERS: [&str; 5] = [
+    "codex",
+    "claude-code",
+    "antigravity",
+    "gemini-chat",
+    "gemini",
+];
 
-    vec![
-        AiSubscription {
-            id: "codex".to_string(),
-            provider: "codex".to_string(),
-            name: "OpenAI Codex".to_string(),
-            plan_name: "ChatGPT Plus / Pro".to_string(),
-            accent_color: "#10d7a0".to_string(),
-            primary_window: UsageWindow {
-                label: "Ventana 5 horas".to_string(),
-                used: 0.0,
-                limit: 100.0,
-                unit: "%".to_string(),
-                cycle_hours: 5.0,
-                next_reset_at: in_5h.clone(),
-                auto_reset: true,
-                last_reset_at: None,
-            },
-            secondary_window: Some(UsageWindow {
-                label: "Límite Semanal".to_string(),
-                used: 0.0,
-                limit: 100.0,
-                unit: "%".to_string(),
-                cycle_hours: 168.0,
-                next_reset_at: in_7d.clone(),
-                auto_reset: true,
-                last_reset_at: None,
-            }),
-            auto_track_local: true,
-            alert_threshold_pct: 80.0,
-            notes: "Sincroniza actividad local en ~/.codex y calibra tu % exacto desde /status."
-                .to_string(),
-            launch_target: Some("powershell.exe".to_string()),
-        },
-        AiSubscription {
-            id: "claude-code".to_string(),
-            provider: "claude-code".to_string(),
-            name: "Claude Code".to_string(),
-            plan_name: "Claude Pro / Max".to_string(),
-            accent_color: "#f59e48".to_string(),
-            primary_window: UsageWindow {
-                label: "Sesión 5 horas".to_string(),
-                used: 0.0,
-                limit: 100.0,
-                unit: "%".to_string(),
-                cycle_hours: 5.0,
-                next_reset_at: in_5h,
-                auto_reset: true,
-                last_reset_at: None,
-            },
-            secondary_window: Some(UsageWindow {
-                label: "Cuota Semanal".to_string(),
-                used: 0.0,
-                limit: 100.0,
-                unit: "%".to_string(),
-                cycle_hours: 168.0,
-                next_reset_at: in_7d,
-                auto_reset: true,
-                last_reset_at: None,
-            }),
-            auto_track_local: true,
-            alert_threshold_pct: 80.0,
-            notes: "Lee estadísticas locales en ~/.claude y controla la ventana de 5h y semanal."
-                .to_string(),
-            launch_target: Some("powershell.exe".to_string()),
-        },
-        AiSubscription {
-            id: "gemini".to_string(),
-            provider: "gemini".to_string(),
-            name: "Google Gemini".to_string(),
-            plan_name: "Google AI Pro / Ultra".to_string(),
-            accent_color: "#60a5fa".to_string(),
-            primary_window: UsageWindow {
-                label: "Cuota Diaria (24h)".to_string(),
-                used: 0.0,
-                limit: 100.0,
-                unit: "%".to_string(),
-                cycle_hours: 24.0,
-                next_reset_at: in_24h,
-                auto_reset: true,
-                last_reset_at: None,
-            },
-            secondary_window: Some(UsageWindow {
-                label: "Ciclo Mensual".to_string(),
-                used: 0.0,
-                limit: 100.0,
-                unit: "%".to_string(),
-                cycle_hours: 720.0,
-                next_reset_at: in_30d,
-                auto_reset: true,
-                last_reset_at: None,
-            }),
-            auto_track_local: true,
-            alert_threshold_pct: 80.0,
-            notes: "Monitorea sesiones en ~/.gemini y cuenta regresiva de restablecimiento diario."
-                .to_string(),
-            launch_target: Some("powershell.exe".to_string()),
-        },
-    ]
+pub fn ai_window(hours: f64) -> UsageWindow {
+    UsageWindow {
+        label: if hours == 168.0 {
+            "Semanal"
+        } else if hours == 24.0 {
+            "Últimas 24 h"
+        } else {
+            "Sesión de 5 h"
+        }
+        .into(),
+        used: 0.0,
+        limit: 100.0,
+        unit: "%".into(),
+        cycle_hours: hours,
+        next_reset_at: String::new(),
+        auto_reset: true,
+        last_reset_at: None,
+    }
+}
+
+fn new_meter(provider: &str) -> AiSubscription {
+    let (name, plan, accent) = match provider {
+        "codex" => ("Codex", "ChatGPT", "#10d7a0"),
+        "claude-code" => ("Claude Code", "Anthropic", "#ed956d"),
+        "antigravity" => ("Antigravity", "Modelos Gemini", "#77b6ff"),
+        "gemini-chat" => ("Gemini Chat", "Cuenta personal", "#b49afa"),
+        _ => ("Gemini CLI", "Solicitudes locales", "#60a5fa"),
+    };
+    let mut win = ai_window(5.0);
+    if provider == "gemini" {
+        win = ai_window(24.0);
+        win.unit = "solicitudes".into();
+        win.auto_reset = false;
+    }
+    AiSubscription {
+        id: provider.into(),
+        provider: provider.into(),
+        name: name.into(),
+        plan_name: plan.into(),
+        enabled: !matches!(provider, "gemini" | "gemini-chat"),
+        measured_at: None,
+        measurement_source: String::new(),
+        accent_color: accent.into(),
+        primary_window: win,
+        secondary_window: None,
+        auto_track_local: true,
+        alert_threshold_pct: 80.0,
+        notes: String::new(),
+        launch_target: None,
+    }
+}
+
+pub fn default_subscriptions() -> Vec<AiSubscription> {
+    AI_PROVIDERS.into_iter().map(new_meter).collect()
+}
+
+// Antes Gemini CLI y Antigravity usaban el mismo registro. Una estimación
+// diaria de Gemini no es una lectura de cuota de Antigravity.
+fn migrate_meters(subs: &mut Vec<AiSubscription>) -> bool {
+    if subs.is_empty() {
+        return false;
+    }
+    let mut changed = false;
+    if !subs.iter().any(|s| s.provider == "antigravity") {
+        let mut agy = new_meter("antigravity");
+        if let Some(g) = subs.iter_mut().find(|s| s.provider == "gemini") {
+            let was_agy = g.plan_name == "Antigravity · Gemini";
+            agy.enabled = was_agy && g.enabled;
+            agy.auto_track_local = g.auto_track_local;
+            if was_agy && matches!(g.primary_window.cycle_hours, 5.0 | 168.0) {
+                agy.primary_window = g.primary_window.clone();
+                agy.secondary_window = g.secondary_window.clone();
+                agy.measurement_source = "saved".into();
+            }
+            let mut cli = new_meter("gemini");
+            cli.enabled = !was_agy && g.enabled;
+            cli.auto_track_local = g.auto_track_local;
+            cli.id = g.id.clone();
+            *g = cli;
+        } else {
+            agy.enabled = false;
+        }
+        subs.push(agy);
+        changed = true;
+    }
+    for provider in AI_PROVIDERS {
+        if !subs.iter().any(|s| s.provider == provider) {
+            let mut sub = new_meter(provider);
+            sub.enabled = false;
+            subs.push(sub);
+            changed = true;
+        }
+    }
+    if changed {
+        for s in subs
+            .iter_mut()
+            .filter(|s| matches!(s.provider.as_str(), "codex" | "claude-code"))
+        {
+            if s.primary_window.used > 0.0
+                || s.secondary_window.as_ref().is_some_and(|w| w.used > 0.0)
+            {
+                s.measurement_source = "saved".into();
+            }
+        }
+    }
+    changed
 }
 
 pub fn app_data_dir() -> PathBuf {
@@ -556,7 +585,7 @@ fn load_from_path(path: &Path, on_backup: impl FnOnce(&Path)) -> Result<AppConfi
     };
 
     // Migrar accesos antiguos solo cuando se pueda resolver el ejecutable.
-    let mut migrated = false;
+    let mut migrated = migrate_meters(&mut cfg.subscriptions);
     for item in &mut cfg.items {
         if item.kind == DockItemKind::App
             && item.args.is_none()
@@ -618,6 +647,30 @@ pub fn new_id() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn old_google_daily_estimate_cannot_become_antigravity_quota() {
+        for hours in [24.0, 5.0] {
+            let mut old = new_meter("gemini");
+            old.enabled = true;
+            old.plan_name = "Antigravity · Gemini".into();
+            old.primary_window = ai_window(hours);
+            old.primary_window.used = 47.0;
+            let mut subs = vec![old];
+            assert!(migrate_meters(&mut subs));
+            assert!(!migrate_meters(&mut subs));
+            assert_eq!(subs.len(), 5);
+            let agy = subs.iter().find(|s| s.provider == "antigravity").unwrap();
+            assert_eq!(
+                agy.primary_window.used,
+                if hours == 5.0 { 47.0 } else { 0.0 }
+            );
+            assert!(agy.enabled);
+            assert!(subs
+                .iter()
+                .filter(|s| s.provider != "antigravity")
+                .all(|s| !s.enabled));
+        }
+    }
 
     #[test]
     fn config_round_trip_preserves_settings_and_empty_lists() {
@@ -626,6 +679,8 @@ mod tests {
         let mut cfg = load_from_path(&path, |_| panic!("Archivo nuevo")).unwrap();
         cfg.settings.icon_size = 61;
         cfg.settings.docklet_theme = DockletTheme::Original;
+        cfg.settings.icons_locked = true;
+        cfg.settings.outside_click_mode = OutsideClickMode::Immediate;
         cfg.settings.dock_shortcut = "Ctrl+Alt+D".into();
         cfg.settings.dock_mouse_button = crate::shortcuts::MouseTrigger::Forward;
         cfg.items.clear();
@@ -634,6 +689,11 @@ mod tests {
         let saved = load_from_path(&path, |_| panic!("Archivo válido")).unwrap();
         assert_eq!(saved.settings.icon_size, 61);
         assert_eq!(saved.settings.docklet_theme, DockletTheme::Original);
+        assert!(saved.settings.icons_locked);
+        assert_eq!(
+            saved.settings.outside_click_mode,
+            OutsideClickMode::Immediate
+        );
         assert_eq!(saved.settings.dock_shortcut, "Ctrl+Alt+D");
         assert_eq!(
             saved.settings.dock_mouse_button,
@@ -650,13 +710,21 @@ mod tests {
     fn previous_settings_follow_the_icon_theme_by_default() {
         let mut old = serde_json::to_value(DockSettings::default()).unwrap();
         assert_eq!(old["dockletTheme"], "follow-icons");
-        for field in ["dockletTheme", "dockShortcut", "dockMouseButton"] {
+        for field in [
+            "dockletTheme",
+            "dockShortcut",
+            "dockMouseButton",
+            "iconsLocked",
+            "outsideClickMode",
+        ] {
             old.as_object_mut().unwrap().remove(field);
         }
         old["iconTheme"] = "minimal-dark".into();
         let loaded: DockSettings = serde_json::from_value(old).unwrap();
         assert_eq!(loaded.docklet_theme, DockletTheme::FollowIcons);
         assert_eq!(loaded.icon_theme, "minimal-dark");
+        assert!(!loaded.icons_locked);
+        assert_eq!(loaded.outside_click_mode, OutsideClickMode::Smart);
         assert!(loaded.dock_shortcut.is_empty());
         assert_eq!(
             loaded.dock_mouse_button,

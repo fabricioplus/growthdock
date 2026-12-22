@@ -18,11 +18,7 @@ const GEMINI_USAGE_LOG_FILE_NAME: &str = "gemini-usage.jsonl";
 const GEMINI_HOOK_NAME: &str = "growthdock-usage-bridge";
 
 type SnapshotCache<T> = OnceLock<Mutex<Option<(DateTime<Utc>, T)>>>;
-static CODEX_EXE_CACHE: OnceLock<Option<PathBuf>> = OnceLock::new();
-static CLAUDE_EXE_CACHE: OnceLock<Option<PathBuf>> = OnceLock::new();
 static AGY_EXE_CACHE: OnceLock<Option<PathBuf>> = OnceLock::new();
-static CODEX_RPC_CACHE: SnapshotCache<CodexRateSnapshot> = OnceLock::new();
-static CODEX_RPC_LAST_ATTEMPT: OnceLock<Mutex<Option<DateTime<Utc>>>> = OnceLock::new();
 static AGY_USAGE_CACHE: SnapshotCache<AgyGeminiSnapshot> = OnceLock::new();
 static AGY_USAGE_LAST_ATTEMPT: OnceLock<Mutex<Option<DateTime<Utc>>>> = OnceLock::new();
 static CLAUDE_CACHE_RECOVERY: OnceLock<()> = OnceLock::new();
@@ -77,6 +73,9 @@ pub fn process_auto_resets(subs: &mut [AiSubscription]) -> bool {
     let mut changed = false;
 
     for sub in subs.iter_mut() {
+        if !sub.enabled {
+            continue;
+        }
         if advance_window_if_expired(&mut sub.primary_window, now) {
             changed = true;
         }
@@ -125,153 +124,64 @@ pub fn next_cycle_after(start: DateTime<Utc>, hours: f64, elapsed: i64) -> Optio
 }
 
 /// Las consultas nunca instalan ni retiran integraciones en los archivos de los CLI.
-pub fn scan_local_telemetry(
-    subs: &[AiSubscription],
-    force_live_rpc: bool,
-) -> Vec<LocalAiTelemetry> {
+pub fn scan_local_telemetry(subs: &[AiSubscription], mode: ScanMode) -> Vec<LocalAiTelemetry> {
+    // Solo los trabajadores de telemetría esperan aquí. No se conserva el
+    // bloqueo de la configuración mientras se consulta el disco o un CLI.
+    static SCAN: Mutex<()> = Mutex::new(());
+    let _scan = SCAN.lock().unwrap_or_else(|error| error.into_inner());
     let enabled = |provider: &str| {
         subs.iter()
-            .any(|s| s.provider == provider && s.auto_track_local)
+            .any(|s| s.provider == provider && s.enabled && s.auto_track_local)
     };
     let mut results = Vec::new();
     if enabled("codex") {
-        results.push(scan_codex_local(force_live_rpc));
+        let mut tel = scan_codex_local();
+        tel.bridge_installed = crate::ai_integrations::codex_active();
+        results.push(tel);
     }
     if enabled("claude-code") {
         CLAUDE_CACHE_RECOVERY.get_or_init(rescue_and_cleanup_claude_tmp_files);
         results.push(scan_claude_code_local());
     }
     if enabled("gemini") {
-        results.push(scan_gemini_local(force_live_rpc));
+        results.push(scan_gemini_cli());
+    }
+    if enabled("antigravity") {
+        results.push(scan_antigravity(mode));
     }
     results
 }
 
-fn detect_single_cli_version(cmd: &str) -> Option<String> {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        use std::process::{Command, Stdio};
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-        // Solo ejecutar binarios .exe directos (jamás invocar cmd /C ni wrappers .bat/.ps1 que parpadeen terminal)
-        let p = Path::new(cmd);
-        let is_exe = p
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.eq_ignore_ascii_case("exe"))
-            .unwrap_or(false);
-        if !is_exe || !p.is_file() {
-            return None;
-        }
-
-        let output = Command::new(p)
-            .arg("--version")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .ok()
-            .filter(|o| o.status.success())?;
-
-        let raw = String::from_utf8_lossy(&output.stdout);
-        let first = raw
-            .lines()
-            .map(str::trim)
-            .find(|l| !l.is_empty())
-            .unwrap_or("");
-        if first.is_empty() {
-            None
-        } else {
-            Some(first.chars().take(48).collect())
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = cmd;
-        None
-    }
+// Resolver únicamente .exe desde rutas absolutas. No iniciar where.exe ni
+// ejecutar --version durante un muestreo de cuotas.
+#[cfg(windows)]
+fn find_cli_on_path(exe: &str) -> Option<PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(exe))
+        .find(|path| path.is_file())
 }
 
-fn find_exe_via_where(name: &str) -> Option<PathBuf> {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        use std::process::{Command, Stdio};
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        if let Ok(out) = Command::new("where.exe")
-            .arg(name)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-        {
-            if out.status.success() {
-                let paths: Vec<PathBuf> = String::from_utf8_lossy(&out.stdout)
-                    .lines()
-                    .map(str::trim)
-                    .filter(|l| !l.is_empty())
-                    .map(PathBuf::from)
-                    .filter(|p| p.is_file())
-                    .collect();
-                // Aceptar EXCLUSIVAMENTE binarios .exe nativos (jamás .cmd/.bat/.ps1 para 0 parpadeos de terminal)
-                return paths.into_iter().find(|p| {
-                    p.extension()
-                        .and_then(|e| e.to_str())
-                        .map(|e| e.eq_ignore_ascii_case("exe"))
-                        .unwrap_or(false)
-                });
-            }
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = name;
-    }
-    None
+#[cfg(windows)]
+fn background_cli(exe: &Path) -> std::process::Command {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use windows_sys::Win32::System::Threading::DETACHED_PROCESS;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
+
+    // CREATE_NO_WINDOW aún reserva una consola. Estos comandos usan canales
+    // de entrada/salida, sin consola ni ventana que pueda tomar el foco.
+    let mut command = Command::new(exe);
+    command
+        .creation_flags(DETACHED_PROCESS)
+        .show_window(SW_HIDE as u16)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    command
 }
 
-fn find_codex_executable() -> Option<PathBuf> {
-    CODEX_EXE_CACHE
-        .get_or_init(|| {
-            if let Some(local_app) = dirs::data_local_dir() {
-                let desktop_cli = local_app
-                    .join("Programs")
-                    .join("OpenAI")
-                    .join("Codex")
-                    .join("bin")
-                    .join("codex.exe");
-                if desktop_cli.is_file() {
-                    return Some(desktop_cli);
-                }
-            }
-            if let Some(home) = dirs::home_dir() {
-                let local_bin = home.join(".local").join("bin").join("codex.exe");
-                if local_bin.is_file() {
-                    return Some(local_bin);
-                }
-            }
-            find_exe_via_where("codex")
-        })
-        .clone()
-}
-
-fn find_claude_executable() -> Option<PathBuf> {
-    CLAUDE_EXE_CACHE
-        .get_or_init(|| {
-            if let Some(home) = dirs::home_dir() {
-                let local_bin = home.join(".local").join("bin").join("claude.exe");
-                if local_bin.is_file() {
-                    return Some(local_bin);
-                }
-            }
-            find_exe_via_where("claude")
-        })
-        .clone()
-}
-
+#[cfg(windows)]
 fn find_agy_executable() -> Option<PathBuf> {
     AGY_EXE_CACHE
         .get_or_init(|| {
@@ -290,27 +200,38 @@ fn find_agy_executable() -> Option<PathBuf> {
                     }
                 }
             }
-            find_exe_via_where("agy")
+            find_cli_on_path("agy.exe")
         })
         .clone()
 }
 
-fn cached_cli_version(provider: &str) -> Option<String> {
-    static CODEX: OnceLock<Option<String>> = OnceLock::new();
-    static CLAUDE: OnceLock<Option<String>> = OnceLock::new();
-    static GEMINI: OnceLock<Option<String>> = OnceLock::new();
+// El temporizador y la apertura del panel solo leen archivos y caché.
+// Los ejecutables de terceros pueden iniciar a su vez una consola propia.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScanMode {
+    Local,
+    Manual,
+}
 
-    let version =
-        |exe: Option<PathBuf>| exe.and_then(|p| detect_single_cli_version(&p.to_string_lossy()));
-    match provider {
-        "codex" => CODEX.get_or_init(|| version(find_codex_executable())),
-        "claude-code" => CLAUDE.get_or_init(|| version(find_claude_executable())),
-        "gemini" => {
-            GEMINI.get_or_init(|| version(find_agy_executable()).map(|v| format!("agy {v}")))
-        }
-        _ => return None,
+#[cfg(windows)]
+impl ScanMode {
+    fn allows_cli(self, last: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
+        self == Self::Manual
+            && last.is_none_or(|last| now < last || now - last >= Duration::seconds(5))
     }
-    .clone()
+}
+
+#[cfg(windows)]
+fn begin_manual_query(mode: ScanMode, attempts: &OnceLock<Mutex<Option<DateTime<Utc>>>>) -> bool {
+    let Ok(mut last) = attempts.get_or_init(|| Mutex::new(None)).lock() else {
+        return false;
+    };
+    let now = Utc::now();
+    if !mode.allows_cli(*last, now) || crate::windows_tracker::is_fullscreen_app_active() {
+        return false;
+    }
+    *last = Some(now);
+    true
 }
 
 fn label_for_window_hours(hours: f64) -> String {
@@ -444,195 +365,6 @@ fn apply_adaptive_exact_windows(
     changed
 }
 
-/// Aplica un preset de plan/suscripción en 1 clic (adaptando automáticamente 1 o 2 ventanas)
-pub fn apply_plan_preset(
-    subs: &mut [AiSubscription],
-    subscription_id: &str,
-    preset_id: &str,
-) -> Result<bool, String> {
-    let sub = subs
-        .iter_mut()
-        .find(|s| s.id == subscription_id)
-        .ok_or_else(|| "Suscripción no encontrada".to_string())?;
-    let now = Utc::now();
-    let in_5h = (now + Duration::hours(5)).to_rfc3339();
-    let in_24h = (now + Duration::hours(24)).to_rfc3339();
-    let in_7d = (now + Duration::days(7)).to_rfc3339();
-
-    match preset_id {
-        "claude-auto" => {
-            sub.auto_track_local = true;
-        }
-        "claude-pro" => {
-            sub.plan_name = "Claude Pro".to_string();
-            sub.primary_window.label = "Sesión 5 horas".to_string();
-            sub.primary_window.unit = "%".to_string();
-            sub.primary_window.limit = 100.0;
-            sub.primary_window.cycle_hours = 5.0;
-            if sub.secondary_window.is_none() {
-                sub.secondary_window = Some(UsageWindow {
-                    label: "Cuota Semanal (7d)".to_string(),
-                    used: 0.0,
-                    limit: 100.0,
-                    unit: "%".to_string(),
-                    cycle_hours: 168.0,
-                    next_reset_at: in_7d,
-                    auto_reset: true,
-                    last_reset_at: None,
-                });
-            }
-        }
-        "claude-max-5x" => {
-            sub.plan_name = "Claude Max 5x".to_string();
-            sub.primary_window.label = "Sesión 5 horas".to_string();
-            sub.primary_window.unit = "%".to_string();
-            sub.primary_window.limit = 100.0;
-            sub.primary_window.cycle_hours = 5.0;
-            if sub.secondary_window.is_none() {
-                sub.secondary_window = Some(UsageWindow {
-                    label: "Cuota Semanal (7d)".to_string(),
-                    used: 0.0,
-                    limit: 100.0,
-                    unit: "%".to_string(),
-                    cycle_hours: 168.0,
-                    next_reset_at: in_7d,
-                    auto_reset: true,
-                    last_reset_at: None,
-                });
-            }
-        }
-        "claude-ultra-7d" => {
-            sub.plan_name = "Claude Max / Ultra (Solo 7d)".to_string();
-            sub.primary_window.label = "Cuota Semanal (7d)".to_string();
-            sub.primary_window.unit = "%".to_string();
-            sub.primary_window.limit = 100.0;
-            sub.primary_window.cycle_hours = 168.0;
-            sub.secondary_window = None;
-        }
-        "codex-auto" => {
-            sub.auto_track_local = true;
-        }
-        "codex-plus" => {
-            sub.plan_name = "ChatGPT Plus".to_string();
-            sub.primary_window.label = "Ventana 5 horas".to_string();
-            sub.primary_window.unit = "%".to_string();
-            sub.primary_window.limit = 100.0;
-            sub.primary_window.cycle_hours = 5.0;
-            sub.primary_window.next_reset_at = in_5h;
-            if sub.secondary_window.is_none() {
-                sub.secondary_window = Some(UsageWindow {
-                    label: "Límite Semanal (7d)".to_string(),
-                    used: 0.0,
-                    limit: 100.0,
-                    unit: "%".to_string(),
-                    cycle_hours: 168.0,
-                    next_reset_at: in_7d,
-                    auto_reset: true,
-                    last_reset_at: None,
-                });
-            }
-        }
-        "codex-pro-7d" => {
-            sub.plan_name = "ChatGPT Pro / Ultra (Solo 7d)".to_string();
-            sub.primary_window.label = "Límite Semanal (7d)".to_string();
-            sub.primary_window.unit = "%".to_string();
-            sub.primary_window.limit = 100.0;
-            sub.primary_window.cycle_hours = 168.0;
-            sub.secondary_window = None;
-        }
-        "gemini-ultra" => {
-            sub.plan_name = "Google AI Ultra".to_string();
-            sub.primary_window.label = "Cuota Diaria (24h)".to_string();
-            sub.primary_window.unit = "req".to_string();
-            sub.primary_window.limit = 2000.0;
-            sub.primary_window.cycle_hours = 24.0;
-            sub.primary_window.next_reset_at = in_24h;
-            sub.secondary_window = None;
-            sub.auto_track_local = true;
-        }
-        "gemini-code-assist" => {
-            sub.plan_name = "Gemini Code Assist".to_string();
-            sub.primary_window.label = "Cuota Diaria (24h)".to_string();
-            sub.primary_window.unit = "req".to_string();
-            sub.primary_window.limit = 1000.0;
-            sub.primary_window.cycle_hours = 24.0;
-            sub.primary_window.next_reset_at = in_24h;
-            sub.secondary_window = None;
-            sub.auto_track_local = true;
-        }
-        "gemini-pro" => {
-            sub.plan_name = "Google AI Pro".to_string();
-            sub.primary_window.label = "Cuota Diaria (24h)".to_string();
-            sub.primary_window.unit = "req".to_string();
-            sub.primary_window.limit = 500.0;
-            sub.primary_window.cycle_hours = 24.0;
-            sub.primary_window.next_reset_at = in_24h;
-            sub.secondary_window = None;
-            sub.auto_track_local = true;
-        }
-        "gemini-free" => {
-            sub.plan_name = "Gemini Free / API".to_string();
-            sub.primary_window.label = "Cuota Diaria (24h)".to_string();
-            sub.primary_window.unit = "req".to_string();
-            sub.primary_window.limit = 250.0;
-            sub.primary_window.cycle_hours = 24.0;
-            sub.primary_window.next_reset_at = in_24h;
-            sub.secondary_window = None;
-            sub.auto_track_local = true;
-        }
-        "gemini-manual-pct" => {
-            sub.plan_name = "Google AI (Manual %)".to_string();
-            sub.primary_window.label = "Cuota Diaria (24h)".to_string();
-            sub.primary_window.unit = "%".to_string();
-            sub.primary_window.limit = 100.0;
-            sub.primary_window.used = sub.primary_window.used.clamp(0.0, 100.0);
-            sub.primary_window.cycle_hours = 24.0;
-            sub.secondary_window = None;
-            sub.auto_track_local = false;
-        }
-        other => return Err(format!("Preset de suscripción desconocido: {other}")),
-    }
-
-    logger::info(
-        "ai",
-        format!("Preset aplicado ({subscription_id} -> {preset_id})"),
-    );
-    Ok(true)
-}
-
-/// Abre una terminal ligera con el CLI de la IA seleccionada para revisar `/usage`, `/stats` o iniciar sesión.
-pub fn open_provider_terminal(provider: &str) -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        use std::process::Command;
-
-        let (title, cmd_line) = match provider {
-            "codex" => ("OpenAI Codex CLI", "codex"),
-            "claude-code" => ("Claude Code CLI", "claude"),
-            "gemini" => ("Google Gemini CLI", "gemini"),
-            _ => ("Terminal IA", "powershell"),
-        };
-
-        let script = format!(
-            "$Host.UI.RawUI.WindowTitle = '{title} · GrowthDock'; Write-Host 'Conectando con {title}...' -ForegroundColor Cyan; {cmd_line}"
-        );
-        Command::new("powershell.exe")
-            .args(["-NoExit", "-NoProfile", "-Command", &script])
-            .spawn()
-            .map_err(|e| format!("No se pudo abrir la terminal para {provider}: {e}"))?;
-        logger::info(
-            "ai",
-            format!("Terminal abierta para {provider} ({cmd_line})"),
-        );
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = provider;
-        Ok(())
-    }
-}
-
 pub fn apply_telemetry_to_subscriptions(
     subs: &mut [AiSubscription],
     telemetry: &[LocalAiTelemetry],
@@ -641,7 +373,7 @@ pub fn apply_telemetry_to_subscriptions(
     let now = Utc::now();
 
     for sub in subs.iter_mut() {
-        if !sub.auto_track_local {
+        if !sub.enabled || !sub.auto_track_local {
             continue;
         }
         let Some(tel) = telemetry.iter().find(|t| t.provider == sub.provider) else {
@@ -651,88 +383,70 @@ pub fn apply_telemetry_to_subscriptions(
             continue;
         }
 
-        match sub.provider.as_str() {
-            "codex" => {
-                if let Some(ref plan) = tel.plan_detected {
-                    if sub.plan_name != *plan {
-                        sub.plan_name = plan.clone();
-                        changed = true;
-                    }
-                }
-                if tel.sync_mode == "exact-server" && apply_adaptive_exact_windows(sub, tel, now) {
-                    changed = true;
-                }
+        if sub.provider == "gemini" {
+            if tel.sync_mode != "cli-hook" {
+                continue;
             }
-
-            "claude-code" => {
-                if tel.sync_mode == "exact-server" {
-                    if apply_adaptive_exact_windows(sub, tel, now) {
-                        changed = true;
-                    }
-                } else if let Some(ref reset_iso) = tel.primary_resets_at {
-                    let expired = DateTime::parse_from_rfc3339(&sub.primary_window.next_reset_at)
-                        .map(|d| d.with_timezone(&Utc) <= now)
-                        .unwrap_or(true);
-                    if expired && sub.primary_window.next_reset_at != *reset_iso {
-                        sub.primary_window.next_reset_at = reset_iso.clone();
-                        changed = true;
-                    }
-                }
+            let count = tel.messages_last_24h as f64;
+            if sub.primary_window.used != count
+                || sub.measurement_source != "counter"
+                || sub.measured_at != tel.last_activity_at
+            {
+                sub.primary_window.used = count;
+                sub.measurement_source = "counter".into();
+                sub.measured_at.clone_from(&tel.last_activity_at);
+                changed = true;
             }
-
-            "gemini" => {
-                // Prioridad 1: cuota oficial exacta desde Antigravity CLI (`agy usage --json`)
-                if tel.sync_mode == "exact-server" {
-                    if let Some(ref plan) = tel.plan_detected {
-                        if sub.plan_name != *plan {
-                            sub.plan_name = plan.clone();
-                            changed = true;
-                        }
-                    }
-                    if apply_adaptive_exact_windows(sub, tel, now) {
-                        changed = true;
-                    }
-                } else {
-                    // Respaldo: ventana diaria automática limpia
-                    if sub.secondary_window.is_some() {
-                        sub.secondary_window = None;
-                        changed = true;
-                    }
-                    if sub.primary_window.label != "Cuota Diaria (24h)" {
-                        sub.primary_window.label = "Cuota Diaria (24h)".to_string();
-                        changed = true;
-                    }
-                    if (sub.primary_window.cycle_hours - 24.0).abs() > 0.01 {
-                        sub.primary_window.cycle_hours = 24.0;
-                        changed = true;
-                    }
-
-                    let daily_cap = 1000.0_f64;
-                    let target = if sub.primary_window.unit == "%" {
-                        ((tel.messages_last_24h as f64 / daily_cap) * 100.0).clamp(0.0, 100.0)
-                    } else {
-                        (tel.messages_last_24h as f64).min(sub.primary_window.limit.max(1.0))
-                    };
-                    let rounded = (target * 10.0).round() / 10.0;
-                    if (sub.primary_window.used - rounded).abs() > 0.05 {
-                        sub.primary_window.used = rounded;
-                        changed = true;
-                    }
-
-                    if DateTime::parse_from_rfc3339(&sub.primary_window.next_reset_at)
-                        .map(|d| d.with_timezone(&Utc) <= now)
-                        .unwrap_or(true)
-                    {
-                        sub.primary_window.next_reset_at = (now + Duration::hours(24)).to_rfc3339();
-                        changed = true;
-                    }
-                }
-            }
-
-            _ => {}
+            continue;
         }
+        if tel.sync_mode != "exact-server"
+            || !matches!(
+                sub.provider.as_str(),
+                "codex" | "claude-code" | "antigravity"
+            )
+        {
+            continue;
+        }
+        if let (Some(new), Some(old)) =
+            (tel.last_activity_at.as_deref(), sub.measured_at.as_deref())
+        {
+            if let (Ok(new), Ok(old)) = (
+                DateTime::parse_from_rfc3339(new),
+                DateTime::parse_from_rfc3339(old),
+            ) {
+                if new < old {
+                    continue;
+                }
+            }
+        }
+        if let Some(plan) = &tel.plan_detected {
+            if sub.plan_name != *plan {
+                sub.plan_name.clone_from(plan);
+                changed = true;
+            }
+        }
+        let source = if sub.provider == "codex" {
+            "local"
+        } else {
+            "official"
+        };
+        if sub.measurement_source != source || sub.measured_at != tel.last_activity_at {
+            sub.measurement_source = source.into();
+            sub.measured_at.clone_from(&tel.last_activity_at);
+            changed = true;
+        }
+        if !sub.primary_window.auto_reset {
+            sub.primary_window.auto_reset = true;
+            changed = true;
+        }
+        if let Some(sec) = sub.secondary_window.as_mut() {
+            if !sec.auto_reset {
+                sec.auto_reset = true;
+                changed = true;
+            }
+        }
+        changed |= apply_adaptive_exact_windows(sub, tel, now);
     }
-
     changed
 }
 
@@ -1419,10 +1133,6 @@ fn read_claude_bridge_snapshot() -> Option<ClaudeBridgeSnapshot> {
 }
 
 // ==================== PUENTE OFICIAL HOOK AFTERMODEL DE GEMINI CLI ====================
-fn gemini_bridge_script_path() -> PathBuf {
-    config::app_data_dir().join(GEMINI_BRIDGE_SCRIPT_NAME)
-}
-
 fn gemini_usage_log_file() -> PathBuf {
     config::app_data_dir().join(GEMINI_USAGE_LOG_FILE_NAME)
 }
@@ -1481,44 +1191,7 @@ pub fn install_gemini_cli_bridge() -> Result<String, String> {
     fs::create_dir_all(&app_dir)
         .map_err(|e| format!("No se pudo crear la carpeta de GrowthDock: {e}"))?;
 
-    let script_path = gemini_bridge_script_path();
-    let out_file = gemini_usage_log_file();
-    let out_file_ps = out_file.to_string_lossy().replace('\'', "''");
-
-    // Hook AfterModel oficial de Gemini CLI: registra únicamente marca de tiempo + nombre del modelo
-    // (cero prompts, cero credenciales) y devuelve '{}' para no interferir con la terminal.
-    let ps_script = format!(
-        r#"$ErrorActionPreference = 'SilentlyContinue'
-[Console]::InputEncoding = [System.Text.Encoding]::UTF8
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$raw = [Console]::In.ReadToEnd()
-$model = $null
-if ($raw) {{
-    try {{
-        $d = $raw | ConvertFrom-Json
-        if ($d.model) {{ $model = [string]$d.model }}
-        elseif ($d.llm_request -and $d.llm_request.model) {{ $model = [string]$d.llm_request.model }}
-        elseif ($d.model_name) {{ $model = [string]$d.model_name }}
-    }} catch {{}}
-}}
-
-$outPath = '{out_file_ps}'
-$entry = [ordered]@{{
-    ts = (Get-Date).ToUniversalTime().ToString('o')
-    model = $model
-}} | ConvertTo-Json -Compress
-
-try {{
-    [System.IO.File]::AppendAllText($outPath, ($entry + "`n"), [System.Text.UTF8Encoding]::new($false))
-}} catch {{}}
-
-Write-Output '{{}}'
-exit 0
-"#
-    );
-
-    config::write_atomic(&script_path, &ps_script)?;
-
+    let executable = std::env::current_exe().map_err(|e| e.to_string())?;
     let settings_path = gemini_settings_path()
         .ok_or_else(|| "No se encontró el directorio del usuario (~/.gemini)".to_string())?;
     if let Some(parent) = settings_path.parent() {
@@ -1559,10 +1232,7 @@ exit 0
     // Eliminar cualquier registro previo de GrowthDock antes de insertar el actualizado
     remove_gemini_hooks(after_model);
 
-    let cmd = format!(
-        "powershell -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File \"{}\"",
-        script_path.to_string_lossy()
-    );
+    let cmd = format!("\"{}\" --gemini-after-model", executable.display());
     after_model.push(serde_json::json!({
         "matcher": "*",
         "sequential": false,
@@ -1585,7 +1255,7 @@ exit 0
         "ai",
         "Hook AfterModel de Gemini CLI instalado correctamente",
     );
-    Ok(script_path.to_string_lossy().to_string())
+    Ok(executable.to_string_lossy().to_string())
 }
 
 pub fn uninstall_gemini_cli_bridge() -> Result<(), String> {
@@ -1617,67 +1287,64 @@ pub fn uninstall_gemini_cli_bridge() -> Result<(), String> {
     Ok(())
 }
 
-struct GeminiHookStats {
-    reqs_5h: u64,
-    reqs_24h: u64,
-    reqs_7d: u64,
+// AfterModel añade un registro por llamada. Leemos solo las líneas nuevas,
+// sin volver a interpretar el historial en cada actualización del monitor.
+#[derive(Default)]
+struct GeminiLog {
+    offset: u64,
+    modified: Option<SystemTime>,
+    created: Option<SystemTime>,
+    times: Vec<DateTime<Utc>>,
     latest_model: Option<String>,
-    latest_ts: Option<DateTime<Utc>>,
 }
 
-fn read_gemini_hook_stats(
-    cutoff_5h: DateTime<Utc>,
-    cutoff_24h: DateTime<Utc>,
-    cutoff_7d: DateTime<Utc>,
-) -> Option<GeminiHookStats> {
-    let path = gemini_usage_log_file();
-    let file = File::open(&path).ok()?;
-    let mut reqs_5h = 0u64;
-    let mut reqs_24h = 0u64;
-    let mut reqs_7d = 0u64;
-    let mut latest_model: Option<String> = None;
-    let mut latest_ts: Option<DateTime<Utc>> = None;
-
-    for line in BufReader::new(file).lines().map_while(Result::ok) {
-        let Ok(val) = serde_json::from_str::<serde_json::Value>(&line) else {
-            continue;
-        };
-        let Some(ts) = val.get("ts").and_then(parse_timestamp_value) else {
-            continue;
-        };
-        if ts < cutoff_7d {
-            continue;
+impl GeminiLog {
+    fn read(&mut self, path: &Path, since: DateTime<Utc>) -> std::io::Result<()> {
+        use std::io::{Seek, SeekFrom};
+        let mut file = File::open(path)?;
+        let meta = file.metadata()?;
+        let modified = meta.modified().ok();
+        let created = meta.created().ok();
+        if self.created != created
+            || meta.len() < self.offset
+            || (meta.len() == self.offset && modified != self.modified)
+        {
+            *self = Self::default();
         }
-        reqs_7d += 1;
-        if ts >= cutoff_24h {
-            reqs_24h += 1;
+        self.modified = modified;
+        self.created = created;
+        self.times.retain(|t| *t >= since);
+        if self.times.is_empty() {
+            self.latest_model = None;
         }
-        if ts >= cutoff_5h {
-            reqs_5h += 1;
+        if meta.len() == self.offset {
+            return Ok(());
         }
-        if latest_ts.map(|l| ts >= l).unwrap_or(true) {
-            latest_ts = Some(ts);
-            if let Some(m) = val
-                .get("model")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.is_empty())
-            {
-                latest_model = Some(m.to_string());
+        file.seek(SeekFrom::Start(self.offset))?;
+        let mut reader = BufReader::new(file);
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            let length = reader.read_until(b'\n', &mut line)?;
+            // Un proceso puede estar escribiendo aún el último registro.
+            if length == 0 || line.last() != Some(&b'\n') {
+                break;
             }
+            self.offset += length as u64;
+            let Ok(val) = serde_json::from_slice::<serde_json::Value>(&line) else {
+                continue;
+            };
+            let Some(ts) = val.get("ts").and_then(parse_timestamp_value) else {
+                continue;
+            };
+            if ts < since {
+                continue;
+            }
+            self.times.push(ts);
+            self.latest_model = val["model"].as_str().map(str::to_owned);
         }
+        Ok(())
     }
-
-    if reqs_7d == 0 {
-        return None;
-    }
-
-    Some(GeminiHookStats {
-        reqs_5h,
-        reqs_24h,
-        reqs_7d,
-        latest_model,
-        latest_ts,
-    })
 }
 
 fn format_plan_type(plan: &str) -> String {
@@ -1704,201 +1371,137 @@ struct CodexRateSnapshot {
     plan_type: Option<String>,
 }
 
-/// Consulta oficial en vivo a `codex app-server` vía JSON-RPC (`account/rateLimits/read`),
-/// controlada por actividad y modo juego:
-/// - JAMÁS ejecuta subprocesos durante juegos en pantalla completa (Dota 2, etc.).
-/// - En segundo plano solo consulta si hubo actividad real en `~/.codex` (>90s) o pasaron >=15 min con el dock visible.
-/// - Registra `last_attempt` para evitar reintentos continuos si falla.
-#[cfg(windows)]
-fn query_codex_app_server_rate_limits(
-    force_live: bool,
-    latest_local_activity: Option<DateTime<Utc>>,
-) -> Option<CodexRateSnapshot> {
-    use std::os::windows::process::CommandExt;
-    use std::process::{Command, Stdio};
-    use std::sync::mpsc;
-
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let now = Utc::now();
-    let cache = CODEX_RPC_CACHE.get_or_init(|| Mutex::new(None));
-    let attempt_cell = CODEX_RPC_LAST_ATTEMPT.get_or_init(|| Mutex::new(None));
-
-    let cached_fallback: Option<CodexRateSnapshot> = cache
-        .lock()
-        .ok()
-        .and_then(|g| g.as_ref().map(|(_, s)| s.clone()));
-    let last_attempt: Option<DateTime<Utc>> = attempt_cell.lock().ok().and_then(|g| *g);
-
-    if !force_live {
-        // Jamás lanzar subprocesos durante juegos / apps en pantalla completa
-        if crate::windows_tracker::is_fullscreen_app_active() {
-            return cached_fallback;
+impl CodexRateSnapshot {
+    fn parse(rl: &serde_json::Value, event_time: DateTime<Utc>) -> Option<Self> {
+        // Una cuota específica de un modelo no sustituye al límite general.
+        if rl
+            .get("limit_id")
+            .or_else(|| rl.get("limitId"))
+            .and_then(|v| v.as_str())
+            .is_some_and(|id| !id.eq_ignore_ascii_case("codex"))
+        {
+            return None;
         }
-        if let Some(prev) = last_attempt {
-            let elapsed = now - prev;
-            let has_new_activity = latest_local_activity.map(|act| act > prev).unwrap_or(false);
-            let dock_visible = crate::cursor_passthrough::is_dock_currently_visible();
-            // Si hubo uso nuevo en Codex, esperar mínimo 90s; si no hubo uso nuevo, refrescar cada 15 min solo con dock visible
-            let should_refresh = if has_new_activity {
-                elapsed >= Duration::seconds(90)
-            } else {
-                dock_visible && elapsed >= Duration::seconds(900)
-            };
-            if !should_refresh {
-                return cached_fallback;
-            }
+        let bucket = |name: &str, min_hours: f64| {
+            let entry = &rl[name];
+            let pct = entry
+                .get("usedPercent")
+                .or_else(|| entry.get("used_percent"))
+                .and_then(|v| v.as_f64())
+                .filter(|v| (0.0..=100.0).contains(v));
+            let reset = entry
+                .get("resetsAt")
+                .or_else(|| entry.get("resets_at"))
+                .and_then(parse_timestamp_value);
+            let hours = entry
+                .get("windowDurationMins")
+                .or_else(|| entry.get("window_minutes"))
+                .and_then(|v| v.as_f64())
+                .map(|m| (m / 60.0).max(min_hours));
+            (pct, reset, hours)
+        };
+        let (primary_pct, primary_resets_at, primary_window_hours) = bucket("primary", 0.5);
+        let (secondary_pct, secondary_resets_at, secondary_window_hours) = bucket("secondary", 1.0);
+        if primary_pct.is_none() && secondary_pct.is_none() {
+            return None;
         }
-    }
-
-    if let Ok(mut g) = attempt_cell.lock() {
-        *g = Some(now);
-    }
-
-    let Some(codex_exe) = find_codex_executable() else {
-        return cached_fallback;
-    };
-    let Ok(mut child) = Command::new(&codex_exe)
-        .arg("app-server")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-    else {
-        return cached_fallback;
-    };
-
-    // Mantener `stdin_guard` ABIERTO hasta recibir respuesta: cerrarlo envía EOF a `codex app-server`
-    // y hace que termine antes de responder `account/rateLimits/read`.
-    let mut stdin_guard = child.stdin.take();
-    if let Some(ref mut stdin) = stdin_guard {
-        let _ = writeln!(
-            stdin,
-            "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{{\"clientInfo\":{{\"name\":\"growthdock\",\"version\":\"0.1.0\"}}}}}}"
-        );
-        let _ = writeln!(
-            stdin,
-            "{{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"account/rateLimits/read\",\"params\":{{}}}}"
-        );
-        let _ = stdin.flush();
-    }
-
-    let Some(stdout) = child.stdout.take() else {
-        drop(stdin_guard);
-        let _ = child.kill();
-        let _ = child.wait();
-        return cached_fallback;
-    };
-    let (tx, rx) = mpsc::channel::<CodexRateSnapshot>();
-
-    std::thread::spawn(move || {
-        let reader = BufReader::new(stdout);
-        for line in reader.lines().map_while(Result::ok) {
-            if !line.contains("\"rateLimits\"") {
-                continue;
-            }
-            let Ok(val) = serde_json::from_str::<serde_json::Value>(&line) else {
-                continue;
-            };
-            if val.get("id").and_then(|v| v.as_i64()) != Some(2) {
-                continue;
-            }
-            let Some(rl) = val.get("result").and_then(|r| r.get("rateLimits")) else {
-                continue;
-            };
-            let primary = rl.get("primary");
-            let secondary = rl.get("secondary");
-
-            let p_pct = primary
-                .and_then(|p| p.get("usedPercent").or_else(|| p.get("used_percent")))
-                .and_then(|v| v.as_f64());
-            let p_reset = primary
-                .and_then(|p| p.get("resetsAt").or_else(|| p.get("resets_at")))
-                .and_then(parse_timestamp_value);
-            let p_hours = primary
-                .and_then(|p| {
-                    p.get("windowDurationMins")
-                        .or_else(|| p.get("window_minutes"))
-                })
-                .and_then(|v| v.as_f64())
-                .map(|m| (m / 60.0).max(0.5));
-
-            let s_pct = secondary
-                .and_then(|s| s.get("usedPercent").or_else(|| s.get("used_percent")))
-                .and_then(|v| v.as_f64());
-            let s_reset = secondary
-                .and_then(|s| s.get("resetsAt").or_else(|| s.get("resets_at")))
-                .and_then(parse_timestamp_value);
-            let s_hours = secondary
-                .and_then(|s| {
-                    s.get("windowDurationMins")
-                        .or_else(|| s.get("window_minutes"))
-                })
-                .and_then(|v| v.as_f64())
-                .map(|m| (m / 60.0).max(1.0));
-
-            let plan_type = rl
+        Some(Self {
+            event_time,
+            primary_pct,
+            primary_resets_at,
+            primary_window_hours,
+            secondary_pct,
+            secondary_resets_at,
+            secondary_window_hours,
+            plan_type: rl
                 .get("planType")
                 .or_else(|| rl.get("plan_type"))
                 .and_then(|v| v.as_str())
-                .map(format_plan_type);
-
-            if p_pct.is_some() || s_pct.is_some() {
-                let _ = tx.send(CodexRateSnapshot {
-                    event_time: Utc::now(),
-                    primary_pct: p_pct,
-                    primary_resets_at: p_reset,
-                    primary_window_hours: p_hours,
-                    secondary_pct: s_pct,
-                    secondary_resets_at: s_reset,
-                    secondary_window_hours: s_hours,
-                    plan_type,
-                });
-                break;
-            }
-        }
-    });
-
-    let snap = rx.recv_timeout(std::time::Duration::from_millis(5500)).ok();
-    drop(stdin_guard);
-    let _ = child.kill();
-    let _ = child.wait();
-
-    if let Some(ref s) = snap {
-        if let Ok(mut guard) = cache.lock() {
-            let changed_val = match &*guard {
-                Some((_, prev)) => {
-                    prev.primary_pct != s.primary_pct || prev.secondary_pct != s.secondary_pct
-                }
-                None => true,
-            };
-            if changed_val {
-                logger::info(
-                    "ai",
-                    format!(
-                        "Codex app-server live: primary={:?}%, secondary={:?}%, plan={:?}",
-                        s.primary_pct, s.secondary_pct, s.plan_type
-                    ),
-                );
-            }
-            *guard = Some((Utc::now(), s.clone()));
-        }
-        return snap;
+                .map(format_plan_type),
+        })
     }
-    // Si falla transitoriamente (ej. PC despertando de suspensión), conservar el último valor en vivo
-    // en vez de retroceder a archivos JSONL antiguos.
-    cached_fallback
 }
 
-#[cfg(not(windows))]
-fn query_codex_app_server_rate_limits(
-    _force_live: bool,
-    _latest_local_activity: Option<DateTime<Utc>>,
+const CODEX_TAIL_BYTES: u64 = 256 * 1024;
+const CODEX_RECENT_FILES: usize = 4;
+
+fn read_codex_tail(
+    file: &mut (impl std::io::Read + std::io::Seek),
+    len: u64,
+) -> std::io::Result<Option<CodexRateSnapshot>> {
+    use std::io::{Read, SeekFrom};
+    let start = len.saturating_sub(CODEX_TAIL_BYTES);
+    file.seek(SeekFrom::Start(start))?;
+    let mut tail = Vec::with_capacity((len - start) as usize);
+    file.take(len - start).read_to_end(&mut tail)?;
+    const KEY: &[u8] = b"\"rate_limits\"";
+    // Una línea incompleta al inicio o al final no invalida la lectura anterior.
+    for line in tail.rsplit(|b| *b == b'\n') {
+        if line.len() > 32 * 1024 || !line.windows(KEY.len()).any(|s| s == KEY) {
+            continue;
+        }
+        let Ok(event) = serde_json::from_slice::<serde_json::Value>(line) else {
+            continue;
+        };
+        let payload = &event["payload"];
+        if payload["type"] != "token_count" {
+            continue;
+        }
+        if let Some(rate) = parse_timestamp_value(&event["timestamp"])
+            .and_then(|time| CodexRateSnapshot::parse(&payload["rate_limits"], time))
+        {
+            return Ok(Some(rate));
+        }
+    }
+    Ok(None)
+}
+
+struct SessionRate {
+    path: PathBuf,
+    modified: DateTime<Utc>,
+    len: u64,
+    rate: Option<CodexRateSnapshot>,
+}
+
+// Conservar solo las cuotas y metadatos, nunca el contenido de las conversaciones.
+fn recent_codex_rate(
+    files: &[(PathBuf, DateTime<Utc>)],
+    cache: &mut Vec<SessionRate>,
 ) -> Option<CodexRateSnapshot> {
-    None
+    let mut next = Vec::with_capacity(CODEX_RECENT_FILES);
+    for (path, modified) in files.iter().take(CODEX_RECENT_FILES) {
+        let Ok(meta) = fs::metadata(path) else {
+            continue;
+        };
+        let len = meta.len();
+        if let Some(index) = cache.iter().position(|entry| {
+            entry.path == *path && entry.modified == *modified && entry.len == len
+        }) {
+            next.push(cache.swap_remove(index));
+            continue;
+        }
+        let Ok(mut file) = File::open(path) else {
+            continue;
+        };
+        let Ok(rate) = read_codex_tail(&mut file, len) else {
+            continue;
+        };
+        next.push(SessionRate {
+            path: path.clone(),
+            modified: *modified,
+            len,
+            rate,
+        });
+    }
+    *cache = next;
+    cache
+        .iter()
+        .filter_map(|entry| entry.rate.as_ref())
+        .max_by_key(|rate| rate.event_time)
+        .cloned()
 }
 
-fn scan_codex_local(force_live_rpc: bool) -> LocalAiTelemetry {
+fn scan_codex_local() -> LocalAiTelemetry {
     let now = Utc::now();
     let cutoff_5h = now - Duration::hours(5);
     let cutoff_24h = now - Duration::hours(24);
@@ -1907,7 +1510,7 @@ fn scan_codex_local(force_live_rpc: bool) -> LocalAiTelemetry {
     let Some(home) = dirs::home_dir() else {
         return empty_telemetry("codex", "Carpeta de usuario no disponible");
     };
-    let codex_dir = home.join(".codex");
+    let codex_dir = crate::ai_integrations::codex_home().unwrap_or_else(|| home.join(".codex"));
     if !codex_dir.exists() {
         return empty_telemetry("codex", "No se detectó ~/.codex en esta PC");
     }
@@ -1922,161 +1525,20 @@ fn scan_codex_local(force_live_rpc: bool) -> LocalAiTelemetry {
     );
     files.sort_by_key(|f| std::cmp::Reverse(f.1));
 
-    let latest_file_mtime = files.first().map(|(_, t)| *t);
-
-    let mut sessions_5h = 0u32;
-    let mut sessions_24h = 0u32;
-    let mut sessions_7d = 0u32;
-    let mut messages_5h = 0u64;
-    let mut messages_24h = 0u64;
-    let mut messages_7d = 0u64;
-    let mut tokens_5h = 0u64;
-    let mut tokens_24h = 0u64;
-    let mut tokens_7d = 0u64;
-    let mut latest_activity: Option<DateTime<Utc>> = latest_file_mtime;
-    // Prioridad 1: consulta en vivo vía `codex app-server` (controlada por actividad y pausada en juegos fullscreen)
-    let mut best_rate: Option<CodexRateSnapshot> =
-        query_codex_app_server_rate_limits(force_live_rpc, latest_file_mtime);
-
-    let have_live_rpc = best_rate.is_some();
-
-    for (path, mod_time) in files.into_iter().take(25) {
-        sessions_7d += 1;
-        if mod_time >= cutoff_24h {
-            sessions_24h += 1;
-        }
-        if mod_time >= cutoff_5h {
-            sessions_5h += 1;
-        }
-        if latest_activity.map(|l| mod_time > l).unwrap_or(true) {
-            latest_activity = Some(mod_time);
-        }
-
-        // Si ya tenemos la cuota oficial en vivo desde `codex app-server`, evitar leer JSONL pesados del disco
-        if have_live_rpc {
-            continue;
-        }
-
-        let Ok(file) = File::open(&path) else {
-            continue;
-        };
-        let reader = BufReader::new(file);
-        let mut session_max_tokens = 0u64;
-        let mut session_msgs_5h = 0u64;
-        let mut session_msgs_24h = 0u64;
-        let mut session_msgs_7d = 0u64;
-
-        for line in reader.lines().map_while(Result::ok) {
-            if !(line.contains("token_count")
-                || line.contains("rate_limits")
-                || line.contains("user_message"))
-            {
-                continue;
-            }
-
-            let Ok(val) = serde_json::from_str::<serde_json::Value>(&line) else {
-                continue;
-            };
-            let ts = val
-                .get("timestamp")
-                .and_then(|v| v.as_str())
-                .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-                .map(|d| d.with_timezone(&Utc))
-                .unwrap_or(mod_time);
-
-            let Some(payload) = val.get("payload") else {
-                continue;
-            };
-            let ptype = payload.get("type").and_then(|v| v.as_str()).unwrap_or("");
-
-            if ptype == "user_message" {
-                session_msgs_7d += 1;
-                if ts >= cutoff_24h {
-                    session_msgs_24h += 1;
-                }
-                if ts >= cutoff_5h {
-                    session_msgs_5h += 1;
-                }
-            }
-
-            if ptype == "token_count" || payload.get("rate_limits").is_some() {
-                if let Some(total) = payload
-                    .get("info")
-                    .and_then(|i| i.get("total_token_usage"))
-                    .and_then(|u| u.get("total_tokens"))
-                    .and_then(|v| v.as_u64())
-                {
-                    if total > session_max_tokens {
-                        session_max_tokens = total;
-                    }
-                }
-
-                if let Some(rl) = payload.get("rate_limits") {
-                    let is_newer = best_rate
-                        .as_ref()
-                        .map(|b| ts >= b.event_time)
-                        .unwrap_or(true);
-                    if is_newer {
-                        let primary = rl.get("primary");
-                        let secondary = rl.get("secondary");
-
-                        let p_reset = primary
-                            .and_then(|p| p.get("resets_at"))
-                            .and_then(|v| v.as_i64())
-                            .and_then(unix_secs_to_utc);
-                        let p_pct = primary
-                            .and_then(|p| p.get("used_percent"))
-                            .and_then(|v| v.as_f64());
-                        let p_hours = primary
-                            .and_then(|p| p.get("window_minutes"))
-                            .and_then(|v| v.as_f64())
-                            .map(|m| (m / 60.0).max(0.5));
-
-                        let s_reset = secondary
-                            .and_then(|s| s.get("resets_at"))
-                            .and_then(|v| v.as_i64())
-                            .and_then(unix_secs_to_utc);
-                        let s_pct = secondary
-                            .and_then(|s| s.get("used_percent"))
-                            .and_then(|v| v.as_f64());
-                        let s_hours = secondary
-                            .and_then(|s| s.get("window_minutes"))
-                            .and_then(|v| v.as_f64())
-                            .map(|m| (m / 60.0).max(1.0));
-
-                        let plan_type = rl
-                            .get("plan_type")
-                            .and_then(|v| v.as_str())
-                            .map(format_plan_type);
-
-                        if p_pct.is_some() || s_pct.is_some() {
-                            best_rate = Some(CodexRateSnapshot {
-                                event_time: ts,
-                                primary_pct: p_pct,
-                                primary_resets_at: p_reset,
-                                primary_window_hours: p_hours,
-                                secondary_pct: s_pct,
-                                secondary_resets_at: s_reset,
-                                secondary_window_hours: s_hours,
-                                plan_type,
-                            });
-                        }
-                    }
-                }
-            }
-        }
-
-        messages_7d += session_msgs_7d;
-        messages_24h += session_msgs_24h;
-        messages_5h += session_msgs_5h;
-        tokens_7d += session_max_tokens;
-        if mod_time >= cutoff_24h {
-            tokens_24h += session_max_tokens;
-        }
-        if mod_time >= cutoff_5h {
-            tokens_5h += session_max_tokens;
-        }
-    }
+    let latest_activity = files.first().map(|(_, t)| *t);
+    let count = |since| files.iter().take_while(|(_, time)| *time >= since).count() as u32;
+    let sessions_5h = count(cutoff_5h);
+    let sessions_24h = count(cutoff_24h);
+    let sessions_7d = files.len() as u32;
+    static SESSION_RATES: Mutex<Vec<SessionRate>> = Mutex::new(Vec::new());
+    let local = {
+        let mut cache = SESSION_RATES
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        recent_codex_rate(&files, &mut cache)
+    };
+    let best_rate = local;
+    let last_measurement = best_rate.as_ref().map(|rate| rate.event_time);
 
     // Evaluar si los rate_limits detectados siguen vigentes y adaptar dinámicamente 1 o 2 ventanas
     let (
@@ -2135,7 +1597,7 @@ fn scan_codex_local(force_live_rpc: bool) -> LocalAiTelemetry {
                 rate.plan_type,
                 "exact-server".to_string(),
                 format!(
-                    "Sincronizado directo de ~/.codex/sessions (cuota oficial · {} sesiones en 7d)",
+                    "Cuota comunicada por Codex · {} sesiones en 7d",
                     sessions_7d
                 ),
             )
@@ -2160,7 +1622,7 @@ fn scan_codex_local(force_live_rpc: bool) -> LocalAiTelemetry {
                 rate.plan_type,
                 "exact-server".to_string(),
                 format!(
-                    "Sincronizado directo de ~/.codex/sessions (cuota oficial · {} sesiones en 7d)",
+                    "Cuota comunicada por Codex · {} sesiones en 7d",
                     sessions_7d
                 ),
             )
@@ -2187,7 +1649,7 @@ fn scan_codex_local(force_live_rpc: bool) -> LocalAiTelemetry {
         detected: true,
         sync_mode,
         bridge_installed: false,
-        cli_version: cached_cli_version("codex"),
+        cli_version: None,
         detected_windows,
         data_dir: Some(codex_dir.to_string_lossy().to_string()),
         plan_detected,
@@ -2203,15 +1665,16 @@ fn scan_codex_local(force_live_rpc: bool) -> LocalAiTelemetry {
         sessions_last_5h: sessions_5h,
         sessions_last_24h: sessions_24h,
         sessions_last_7d: sessions_7d,
-        messages_last_5h: messages_5h,
-        messages_last_24h: messages_24h,
-        messages_last_7d: messages_7d,
-        tokens_last_5h: tokens_5h,
-        tokens_last_24h: tokens_24h,
-        tokens_last_7d: tokens_7d,
-        weighted_tokens_5h: tokens_5h as f64,
-        weighted_tokens_7d: tokens_7d as f64,
-        last_activity_at: latest_activity.map(|d| d.to_rfc3339()),
+        // Las cuotas no son contadores de mensajes o tokens.
+        messages_last_5h: 0,
+        messages_last_24h: 0,
+        messages_last_7d: 0,
+        tokens_last_5h: 0,
+        tokens_last_24h: 0,
+        tokens_last_7d: 0,
+        weighted_tokens_5h: 0.0,
+        weighted_tokens_7d: 0.0,
+        last_activity_at: last_measurement.or(latest_activity).map(|d| d.to_rfc3339()),
         source_summary: summary,
         synced_at: now.to_rfc3339(),
     }
@@ -2219,10 +1682,6 @@ fn scan_codex_local(force_live_rpc: bool) -> LocalAiTelemetry {
 
 fn scan_claude_code_local() -> LocalAiTelemetry {
     let now = Utc::now();
-    let cutoff_5h = now - Duration::hours(5);
-    let cutoff_24h = now - Duration::hours(24);
-    let cutoff_7d = now - Duration::days(7);
-
     let Some(home) = dirs::home_dir() else {
         return empty_telemetry("claude-code", "Carpeta de usuario no disponible");
     };
@@ -2231,44 +1690,9 @@ fn scan_claude_code_local() -> LocalAiTelemetry {
         return empty_telemetry("claude-code", "No se detectó ~/.claude en esta PC");
     }
 
-    let mut files = Vec::new();
-    collect_recent_files(
-        &claude_dir.join("projects"),
-        4,
-        Some("jsonl"),
-        cutoff_7d,
-        &mut files,
-    );
-    files.sort_by_key(|f| std::cmp::Reverse(f.1));
-
-    let mut sessions_5h = 0u32;
-    let mut sessions_24h = 0u32;
-    let mut sessions_7d = 0u32;
-    let messages_5h = 0u64;
-    let messages_24h = 0u64;
-    let messages_7d = 0u64;
-    let tokens_5h = 0u64;
-    let tokens_24h = 0u64;
-    let tokens_7d = 0u64;
-    let weighted_5h = 0.0_f64;
-    let weighted_7d = 0.0_f64;
-    let mut latest_activity: Option<DateTime<Utc>> = None;
+    // statusLine proporciona la cuota. No recorrer los proyectos ni abrir conversaciones.
+    let latest_activity: Option<DateTime<Utc>> = None;
     let latest_model: Option<String> = None;
-
-    // Solo inspeccionar fechas de modificación (cero lectura de archivos .jsonl de cientos de MB cada 30s)
-    for (_path, mod_time) in files.into_iter().take(60) {
-        sessions_7d += 1;
-        if mod_time >= cutoff_24h {
-            sessions_24h += 1;
-        }
-        if mod_time >= cutoff_5h {
-            sessions_5h += 1;
-        }
-        if latest_activity.map(|l| mod_time > l).unwrap_or(true) {
-            latest_activity = Some(mod_time);
-        }
-    }
-
     let block_reset_iso: Option<String> = None;
 
     let bridge_installed = is_claude_bridge_installed();
@@ -2320,12 +1744,7 @@ fn scan_claude_code_local() -> LocalAiTelemetry {
         };
 
         let det_wins: Vec<String> = snap.buckets.iter().map(|b| b.tag.clone()).collect();
-        let act = match (latest_activity, snap.updated_at) {
-            (Some(a), Some(b)) => Some(a.max(b)),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
-        };
+        let act = snap.updated_at;
 
         let win_desc = det_wins.join(" + ");
         (
@@ -2384,7 +1803,7 @@ fn scan_claude_code_local() -> LocalAiTelemetry {
         detected: true,
         sync_mode,
         bridge_installed,
-        cli_version: cached_cli_version("claude-code"),
+        cli_version: None,
         detected_windows,
         data_dir: Some(claude_dir.to_string_lossy().to_string()),
         plan_detected: None,
@@ -2397,114 +1816,182 @@ fn scan_claude_code_local() -> LocalAiTelemetry {
         secondary_used_pct,
         secondary_resets_at,
         secondary_window_hours,
-        sessions_last_5h: sessions_5h,
-        sessions_last_24h: sessions_24h,
-        sessions_last_7d: sessions_7d,
-        messages_last_5h: messages_5h,
-        messages_last_24h: messages_24h,
-        messages_last_7d: messages_7d,
-        tokens_last_5h: tokens_5h,
-        tokens_last_24h: tokens_24h,
-        tokens_last_7d: tokens_7d,
-        weighted_tokens_5h: weighted_5h,
-        weighted_tokens_7d: weighted_7d,
+        sessions_last_5h: 0,
+        sessions_last_24h: 0,
+        sessions_last_7d: 0,
+        messages_last_5h: 0,
+        messages_last_24h: 0,
+        messages_last_7d: 0,
+        tokens_last_5h: 0,
+        tokens_last_24h: 0,
+        tokens_last_7d: 0,
+        weighted_tokens_5h: 0.,
+        weighted_tokens_7d: 0.,
         last_activity_at: final_activity.map(|d| d.to_rfc3339()),
         source_summary: summary,
         synced_at: now.to_rfc3339(),
     }
 }
 
-fn count_gemini_user_turns(path: &Path, max_lines: usize) -> u64 {
-    let Ok(file) = File::open(path) else {
-        return 0;
+// El modo auxiliar no arranca Tauri y no conserva mensajes, rutas ni credenciales.
+pub fn run_google_meter(flag: &str) {
+    use std::io::Read;
+    let mut input = Vec::new();
+    let _ = std::io::stdin()
+        .take(8 * 1024 * 1024)
+        .read_to_end(&mut input);
+    let payload = serde_json::from_slice::<serde_json::Value>(&input).ok();
+    if flag == "--gemini-after-model" {
+        if let Some(v) = payload {
+            let model = v
+                .pointer("/llm_request/model")
+                .or_else(|| v.get("model"))
+                .and_then(|v| v.as_str())
+                .filter(|s| {
+                    s.len() < 128
+                        && s.chars()
+                            .all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c))
+                });
+            let entry = serde_json::json!({"ts":Utc::now().to_rfc3339(),"model":model});
+            let _ = fs::create_dir_all(config::app_data_dir());
+            if let Ok(mut f) = fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(gemini_usage_log_file())
+            {
+                let _ = f.write_all(format!("{entry}\n").as_bytes());
+            }
+        }
+        println!("{{}}");
+        return;
+    }
+    let Some(snap) = payload.as_ref().and_then(parse_agy_status) else {
+        println!();
+        return;
     };
-    let mut user_turns = 0u64;
-    for line in BufReader::new(file)
-        .lines()
-        .take(max_lines)
-        .map_while(Result::ok)
-    {
-        if line.contains("USER_REQUEST")
-            || line.contains("\"role\":\"user\"")
-            || line.contains("\"role\": \"user\"")
-            || line.contains("\"type\":\"user\"")
-            || line.contains("\"type\": \"user\"")
-        {
-            user_turns += 1;
+    let path = config::app_data_dir().join("antigravity-quota.json");
+    let old = fs::read(&path)
+        .ok()
+        .and_then(|s| serde_json::from_slice::<AgyGeminiSnapshot>(&s).ok());
+    let mut compare = snap.clone();
+    if let Some(s) = &old {
+        compare.measured_at = s.measured_at;
+    }
+    if old.as_ref() != Some(&compare) {
+        if let Ok(data) = serde_json::to_string(&snap) {
+            let _ = config::write_atomic(&path, &data);
         }
     }
-    user_turns
+    let mut fields = Vec::new();
+    for (tag, pct) in [
+        ("5h", snap.five_hour_used_pct),
+        ("7d", snap.weekly_used_pct),
+    ] {
+        if let Some(value) = pct {
+            fields.push(format!("{tag} {value:.0}%"));
+        }
+    }
+    println!("Gemini | {} usado", fields.join(" | "));
 }
 
-#[derive(Clone)]
+fn parse_agy_status(value: &serde_json::Value) -> Option<AgyGeminiSnapshot> {
+    let mut snap = AgyGeminiSnapshot {
+        measured_at: Utc::now(),
+        five_hour_used_pct: None,
+        weekly_used_pct: None,
+        five_hour_resets_at: None,
+        weekly_resets_at: None,
+    };
+    for (key, bucket) in value.get("quota")?.as_object()? {
+        let key = key.to_ascii_lowercase();
+        if !key.contains("gemini") || bucket.get("disabled").and_then(|b| b.as_bool()) == Some(true)
+        {
+            continue;
+        }
+        let Some(fraction) = bucket["remaining_fraction"]
+            .as_f64()
+            .filter(|n| (0.0..=1.0).contains(n))
+        else {
+            continue;
+        };
+        let reset = parse_timestamp_value(&bucket["reset_time"]);
+        let used = Some((1. - fraction) * 100.);
+        if key.contains("weekly") || key.contains("7d") {
+            snap.weekly_used_pct = used;
+            snap.weekly_resets_at = reset;
+        } else if key.contains("5h") || key.contains("five_hour") || key.contains("five-hour") {
+            snap.five_hour_used_pct = used;
+            snap.five_hour_resets_at = reset;
+        }
+    }
+    (snap.weekly_used_pct.is_some() || snap.five_hour_used_pct.is_some()).then_some(snap)
+}
+
+fn scan_gemini_cli() -> LocalAiTelemetry {
+    let now = Utc::now();
+    let mut tel = empty_telemetry(
+        "gemini",
+        "Conecta AfterModel para contar solicitudes de Gemini CLI.",
+    );
+    tel.bridge_installed = is_gemini_bridge_installed();
+    tel.detected = tel.bridge_installed;
+    if !tel.bridge_installed {
+        return tel;
+    }
+    tel.sync_mode = "cli-hook".into();
+    tel.source_summary = "Solicitudes registradas en las últimas 24 h".into();
+    static LOG: OnceLock<Mutex<GeminiLog>> = OnceLock::new();
+    let mut log = LOG
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Err(error) = log.read(&gemini_usage_log_file(), now - Duration::hours(24)) {
+        tel.sync_mode = "bridge-waiting".into();
+        tel.source_summary = if error.kind() == std::io::ErrorKind::NotFound {
+            "Esperando la primera solicitud".into()
+        } else {
+            "No se pudo leer el registro de Gemini CLI".into()
+        };
+        return tel;
+    }
+    tel.messages_last_24h = log.times.len() as u64;
+    tel.model_latest = log.latest_model.clone();
+    tel.last_activity_at = log.times.iter().max().map(|t| t.to_rfc3339());
+    tel
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 struct AgyGeminiSnapshot {
+    measured_at: DateTime<Utc>,
     five_hour_used_pct: Option<f64>,
     five_hour_resets_at: Option<DateTime<Utc>>,
     weekly_used_pct: Option<f64>,
     weekly_resets_at: Option<DateTime<Utc>>,
 }
 
-/// Consulta oficial en vivo a Antigravity CLI (`agy.exe usage --json`):
-/// controlada por actividad y pausada durante juegos en pantalla completa (0 lag / 0 parpadeos).
+/// Antigravity solo se inicia por petición explícita. En los demás casos
+/// se reutiliza la última lectura con su fecha original.
 #[cfg(windows)]
-fn query_antigravity_usage_live(
-    force_live: bool,
-    latest_local_activity: Option<DateTime<Utc>>,
-) -> Option<AgyGeminiSnapshot> {
+fn query_antigravity_usage_live(mode: ScanMode) -> Option<AgyGeminiSnapshot> {
     use std::io::Read;
-    use std::os::windows::process::CommandExt;
-    use std::process::{Command, Stdio};
     use std::sync::mpsc;
 
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let now = Utc::now();
     let cache = AGY_USAGE_CACHE.get_or_init(|| Mutex::new(None));
-    let attempt_cell = AGY_USAGE_LAST_ATTEMPT.get_or_init(|| Mutex::new(None));
-
-    let cached_fallback: Option<AgyGeminiSnapshot> = cache
+    let cached_fallback = cache
         .lock()
         .ok()
         .and_then(|g| g.as_ref().map(|(_, s)| s.clone()));
-    let last_attempt: Option<DateTime<Utc>> = attempt_cell.lock().ok().and_then(|g| *g);
-
-    if !force_live {
-        if crate::windows_tracker::is_fullscreen_app_active() {
-            return cached_fallback;
-        }
-        if let Some(prev) = last_attempt {
-            let elapsed = now - prev;
-            let has_new_activity = latest_local_activity.map(|act| act > prev).unwrap_or(false);
-            let dock_visible = crate::cursor_passthrough::is_dock_currently_visible();
-            let should_refresh = if has_new_activity {
-                elapsed >= Duration::seconds(90)
-            } else {
-                dock_visible && elapsed >= Duration::seconds(900)
-            };
-            if !should_refresh {
-                return cached_fallback;
-            }
-        }
+    if !begin_manual_query(mode, &AGY_USAGE_LAST_ATTEMPT) {
+        return cached_fallback;
     }
-
-    if let Ok(mut g) = attempt_cell.lock() {
-        *g = Some(now);
-    }
-
     let Some(agy_exe) = find_agy_executable() else {
         return cached_fallback;
     };
-    let Ok(mut child) = Command::new(&agy_exe)
-        .args(["usage", "--json"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-    else {
+    let Ok(mut child) = background_cli(&agy_exe).args(["usage", "--json"]).spawn() else {
         return cached_fallback;
     };
 
-    let Some(mut stdout_pipe) = child.stdout.take() else {
+    let Some(stdout_pipe) = child.stdout.take() else {
         let _ = child.kill();
         let _ = child.wait();
         return cached_fallback;
@@ -2513,14 +2000,29 @@ fn query_antigravity_usage_live(
     let (tx, rx) = mpsc::channel::<String>();
     std::thread::spawn(move || {
         let mut buf = String::new();
-        if stdout_pipe.read_to_string(&mut buf).is_ok() {
+        if stdout_pipe
+            .take(1024 * 1024)
+            .read_to_string(&mut buf)
+            .is_ok()
+        {
             let _ = tx.send(buf);
         }
     });
 
     let stdout = match rx.recv_timeout(std::time::Duration::from_secs(9)) {
         Ok(s) => {
-            let _ = child.wait();
+            // Un CLI puede cerrar stdout antes de terminar. No bloquear los
+            // siguientes ciclos de sincronización esperando al proceso.
+            for _ in 0..10 {
+                if matches!(child.try_wait(), Ok(Some(_))) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            if !matches!(child.try_wait(), Ok(Some(_))) {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
             s
         }
         Err(_) => {
@@ -2542,16 +2044,12 @@ fn query_antigravity_usage_live(
         return cached_fallback;
     };
 
-    let Some(gemini_group) = groups
-        .iter()
-        .find(|g| {
-            g.get("name")
-                .and_then(|n| n.as_str())
-                .map(|n| n.to_ascii_lowercase().contains("gemini"))
-                .unwrap_or(false)
-        })
-        .or_else(|| groups.first())
-    else {
+    let Some(gemini_group) = groups.iter().find(|g| {
+        g.get("name")
+            .and_then(|n| n.as_str())
+            .map(|n| n.to_ascii_lowercase().contains("gemini"))
+            .unwrap_or(false)
+    }) else {
         return cached_fallback;
     };
 
@@ -2574,7 +2072,11 @@ fn query_antigravity_usage_live(
             .and_then(|i| i.as_str())
             .unwrap_or("")
             .to_ascii_lowercase();
-        let Some(rem_frac) = b.get("remaining_fraction").and_then(|v| v.as_f64()) else {
+        let Some(rem_frac) = b
+            .get("remaining_fraction")
+            .and_then(|v| v.as_f64())
+            .filter(|v| (0.0..=1.0).contains(v))
+        else {
             continue;
         };
         let used_pct = ((1.0 - rem_frac) * 100.0).clamp(0.0, 100.0);
@@ -2594,6 +2096,7 @@ fn query_antigravity_usage_live(
     }
 
     let snap = AgyGeminiSnapshot {
+        measured_at: Utc::now(),
         five_hour_used_pct,
         five_hour_resets_at,
         weekly_used_pct,
@@ -2627,49 +2130,22 @@ fn query_antigravity_usage_live(
 }
 
 #[cfg(not(windows))]
-fn query_antigravity_usage_live(
-    _force_live: bool,
-    _latest_local_activity: Option<DateTime<Utc>>,
-) -> Option<AgyGeminiSnapshot> {
+fn query_antigravity_usage_live(_mode: ScanMode) -> Option<AgyGeminiSnapshot> {
     None
 }
 
-fn latest_mtime_in_dir(dir: &Path) -> Option<DateTime<Utc>> {
-    let mut newest: Option<DateTime<Utc>> = None;
-    let Ok(entries) = fs::read_dir(dir) else {
-        return None;
-    };
-    for entry in entries.flatten().take(40) {
-        if let Ok(meta) = entry.metadata() {
-            if let Ok(m) = meta.modified() {
-                let dt: DateTime<Utc> = m.into();
-                if newest.map(|n| dt > n).unwrap_or(true) {
-                    newest = Some(dt);
-                }
-            }
-        }
-    }
-    newest
-}
-
-fn scan_gemini_local(force_live_rpc: bool) -> LocalAiTelemetry {
+fn scan_antigravity(mode: ScanMode) -> LocalAiTelemetry {
     let now = Utc::now();
-    let cutoff_5h = now - Duration::hours(5);
-    let cutoff_24h = now - Duration::hours(24);
-    let cutoff_7d = now - Duration::days(7);
-
-    let Some(home) = dirs::home_dir() else {
-        return empty_telemetry("gemini", "Carpeta de usuario no disponible");
-    };
-    let gemini_dir = home.join(".gemini");
-    if !gemini_dir.exists() {
-        return empty_telemetry("gemini", "No se detectó ~/.gemini en esta PC");
-    }
-
-    let latest_agy_mtime = latest_mtime_in_dir(&gemini_dir.join("antigravity").join("brain"));
-
-    // Prioridad 1: cuota oficial exacta vía Antigravity CLI (`agy.exe usage --json`)
-    if let Some(agy) = query_antigravity_usage_live(force_live_rpc, latest_agy_mtime) {
+    let installed = crate::ai_integrations::agy_installed();
+    let local = fs::read(config::app_data_dir().join("antigravity-quota.json"))
+        .ok()
+        .and_then(|data| serde_json::from_slice::<AgyGeminiSnapshot>(&data).ok());
+    let query_mode = if installed { ScanMode::Local } else { mode };
+    let agy = query_antigravity_usage_live(query_mode)
+        .into_iter()
+        .chain(local)
+        .max_by_key(|a| a.measured_at);
+    if let Some(agy) = agy {
         let p_expired = agy.five_hour_resets_at.map(|r| now >= r).unwrap_or(false);
         let p_pct = if p_expired {
             Some(0.0)
@@ -2743,13 +2219,13 @@ fn scan_gemini_local(force_live_rpc: bool) -> LocalAiTelemetry {
         };
 
         return LocalAiTelemetry {
-            provider: "gemini".to_string(),
+            provider: "antigravity".into(),
             detected: true,
-            sync_mode: "exact-server".to_string(),
-            bridge_installed: is_gemini_bridge_installed(),
-            cli_version: cached_cli_version("gemini"),
+            sync_mode: "exact-server".into(),
+            bridge_installed: installed,
+            cli_version: None,
             detected_windows,
-            data_dir: Some(gemini_dir.to_string_lossy().to_string()),
+            data_dir: None,
             plan_detected: Some("Antigravity · Gemini".to_string()),
             model_latest: None,
             primary_label,
@@ -2771,167 +2247,19 @@ fn scan_gemini_local(force_live_rpc: bool) -> LocalAiTelemetry {
             tokens_last_7d: 0,
             weighted_tokens_5h: 0.0,
             weighted_tokens_7d: 0.0,
-            last_activity_at: Some(now.to_rfc3339()),
-            source_summary: "Cuota oficial en vivo vía Antigravity CLI (agy usage)".to_string(),
+            last_activity_at: Some(agy.measured_at.to_rfc3339()),
+            source_summary: "Última cuota de Gemini comunicada por Antigravity".to_string(),
             synced_at: now.to_rfc3339(),
         };
     }
 
-    let mut files = Vec::new();
-    collect_recent_files(
-        &gemini_dir.join("tmp"),
-        4,
-        Some("json"),
-        cutoff_7d,
-        &mut files,
+    let mut tel = empty_telemetry(
+        "antigravity",
+        "Sin lectura de la cuota de Gemini en Antigravity",
     );
-    collect_recent_files(&gemini_dir.join("history"), 3, None, cutoff_7d, &mut files);
-    collect_recent_files(
-        &gemini_dir.join("antigravity").join("brain"),
-        4,
-        Some("jsonl"),
-        cutoff_7d,
-        &mut files,
-    );
-
-    let mut sessions_5h = 0u32;
-    let mut sessions_24h = 0u32;
-    let mut sessions_7d = 0u32;
-    let mut messages_5h = 0u64;
-    let mut messages_24h = 0u64;
-    let mut messages_7d = 0u64;
-    let mut latest: Option<DateTime<Utc>> = None;
-
-    files.sort_by_key(|f| std::cmp::Reverse(f.1));
-    for (path, mod_time) in files.into_iter().take(60) {
-        let is_full_transcript = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .map(|n| n.eq_ignore_ascii_case("transcript_full.jsonl"))
-            .unwrap_or(false);
-        if is_full_transcript {
-            continue;
-        }
-
-        let turns = if path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.eq_ignore_ascii_case("jsonl"))
-            .unwrap_or(false)
-        {
-            count_gemini_user_turns(&path, 800).max(1)
-        } else {
-            1
-        };
-
-        sessions_7d += 1;
-        messages_7d += turns;
-        if latest.map(|l| mod_time > l).unwrap_or(true) {
-            latest = Some(mod_time);
-        }
-        if mod_time >= cutoff_24h {
-            sessions_24h += 1;
-            messages_24h += turns;
-        }
-        if mod_time >= cutoff_5h {
-            sessions_5h += 1;
-            messages_5h += turns;
-        }
-    }
-
-    let bridge_installed = is_gemini_bridge_installed();
-    let hook_stats = read_gemini_hook_stats(cutoff_5h, cutoff_24h, cutoff_7d);
-
-    let (
-        sync_mode,
-        final_msgs_5h,
-        final_msgs_24h,
-        final_msgs_7d,
-        model_latest,
-        final_latest,
-        detected_windows,
-        summary,
-    ) = if let Some(hs) = hook_stats {
-        let act = match (latest, hs.latest_ts) {
-            (Some(a), Some(b)) => Some(a.max(b)),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
-        };
-        (
-            "cli-hook".to_string(),
-            hs.reqs_5h,
-            hs.reqs_24h,
-            hs.reqs_7d,
-            hs.latest_model,
-            act,
-            vec!["24h".to_string()],
-            format!(
-                "Hook Gemini CLI activo · {} peticiones reales en 24h ({} en 7d)",
-                hs.reqs_24h, hs.reqs_7d
-            ),
-        )
-    } else if bridge_installed {
-        (
-            "bridge-waiting".to_string(),
-            messages_5h,
-            messages_24h,
-            messages_7d,
-            None,
-            latest,
-            vec!["24h".to_string()],
-            "Hook AfterModel activo en ~/.gemini/settings.json · envía 1 prompt en Gemini CLI"
-                .to_string(),
-        )
-    } else {
-        (
-                "bridge-needed".to_string(),
-                messages_5h,
-                messages_24h,
-                messages_7d,
-                None,
-                latest,
-                vec!["24h".to_string()],
-                format!(
-                    "Conecta el hook ligero de Gemini CLI o calibra con /stats model ({} sesiones locales en 24h)",
-                    sessions_24h
-                ),
-            )
-    };
-
-    LocalAiTelemetry {
-        provider: "gemini".to_string(),
-        detected: true,
-        sync_mode,
-        bridge_installed,
-        cli_version: cached_cli_version("gemini"),
-        detected_windows,
-        data_dir: Some(gemini_dir.to_string_lossy().to_string()),
-        plan_detected: None,
-        model_latest,
-        primary_label: Some("Cuota Diaria (24h)".to_string()),
-        primary_used_pct: None,
-        primary_resets_at: None,
-        primary_window_hours: Some(24.0),
-        secondary_label: None,
-        secondary_used_pct: None,
-        secondary_resets_at: None,
-        secondary_window_hours: None,
-        sessions_last_5h: sessions_5h,
-        sessions_last_24h: sessions_24h,
-        sessions_last_7d: sessions_7d,
-        messages_last_5h: final_msgs_5h,
-        messages_last_24h: final_msgs_24h,
-        messages_last_7d: final_msgs_7d,
-        tokens_last_5h: 0,
-        tokens_last_24h: 0,
-        tokens_last_7d: 0,
-        weighted_tokens_5h: 0.0,
-        weighted_tokens_7d: 0.0,
-        last_activity_at: final_latest.map(|d| d.to_rfc3339()),
-        source_summary: summary,
-        synced_at: now.to_rfc3339(),
-    }
+    tel.bridge_installed = installed;
+    tel.detected = installed;
+    tel
 }
 
 fn empty_telemetry(provider: &str, summary: &str) -> LocalAiTelemetry {
@@ -2976,6 +2304,171 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn codex_tail_skips_partial_lines_and_unrelated_limits() {
+        let now = Utc::now();
+        let record = json!({
+            "timestamp":now.to_rfc3339(),
+            "payload":{"type":"token_count","rate_limits":{
+                "limit_id":"codex","plan_type":"plus",
+                "primary":{"used_percent":34.5,"window_minutes":300},
+                "secondary":{"used_percent":65,"window_minutes":10080}
+            }}
+        });
+        let mut other = record.clone();
+        other["payload"]["rate_limits"]["limit_id"] = json!("other");
+        let mut data = vec![b'X'; CODEX_TAIL_BYTES as usize * 2];
+        write!(data, "\n{record}\n{other}\n{{\"rate_limits\":").unwrap();
+        let len = data.len() as u64;
+        let mut reader = std::io::Cursor::new(data);
+        let rate = read_codex_tail(&mut reader, len).unwrap().unwrap();
+        assert_eq!(rate.primary_pct, Some(34.5));
+        assert_eq!(rate.secondary_pct, Some(65.0));
+        assert_eq!(rate.primary_window_hours, Some(5.0));
+        assert_eq!(rate.secondary_window_hours, Some(168.0));
+        assert_eq!(rate.event_time, now);
+    }
+
+    #[test]
+    fn codex_rechecks_expired_windows_and_rejects_invalid_data() {
+        let now = Utc::now();
+        let rate = CodexRateSnapshot::parse(
+            &json!({
+                "primary":{"usedPercent":80,"resetsAt":now.timestamp(),"windowDurationMins":300}
+            }),
+            now,
+        )
+        .unwrap();
+        assert!(rate.primary_resets_at.is_some_and(|reset| reset <= now));
+        assert!(CodexRateSnapshot::parse(&json!({"primary":{"usedPercent":-1}}), now).is_none());
+        assert!(CodexRateSnapshot::parse(&json!(null), now).is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn automatic_queries_never_start_cli_even_with_stale_or_missing_files() {
+        let now = Utc::now();
+        let ago = |seconds| Some(now - Duration::seconds(seconds));
+        for last in [None, ago(5), ago(90), ago(900), ago(86400), ago(-10)] {
+            assert!(!ScanMode::Local.allows_cli(last, now));
+        }
+        assert!(ScanMode::Manual.allows_cli(None, now));
+        assert!(!ScanMode::Manual.allows_cli(ago(4), now));
+        assert!(ScanMode::Manual.allows_cli(ago(5), now));
+        assert!(query_antigravity_usage_live(ScanMode::Local).is_none());
+        assert!(AGY_EXE_CACHE.get().is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn background_cli_runs_with_no_console_and_hidden_startup() {
+        const MARKER: &str = "GROWTHDOCK_TEST_CONSOLE";
+        if std::env::var_os(MARKER).is_some() {
+            use windows_sys::Win32::System::Threading::{
+                GetStartupInfoW, STARTF_USESHOWWINDOW, STARTUPINFOW,
+            };
+            #[link(name = "kernel32")]
+            extern "system" {
+                fn GetConsoleProcessList(list: *mut u32, count: u32) -> u32;
+            }
+            let mut pid = 0;
+            let mut info: STARTUPINFOW = unsafe { std::mem::zeroed() };
+            unsafe {
+                GetStartupInfoW(&mut info);
+                assert_eq!(GetConsoleProcessList(&mut pid, 1), 0);
+            }
+            assert_ne!(info.dwFlags & STARTF_USESHOWWINDOW, 0);
+            assert_eq!(info.wShowWindow, 0);
+            println!("detached-ok");
+            return;
+        }
+        let output = background_cli(&std::env::current_exe().unwrap())
+            .args([
+                "background_cli_runs_with_no_console_and_hidden_startup",
+                "--nocapture",
+            ])
+            .env(MARKER, "1")
+            .stderr(std::process::Stdio::piped())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("detached-ok"));
+    }
+
+    #[test]
+    fn gemini_log_reads_only_complete_new_lines_and_expires_old_ones() {
+        let now = Utc::now();
+        let path = std::env::temp_dir().join(config::new_id());
+        let entry = json!({"ts":now.to_rfc3339(), "model":"gemini"}).to_string();
+        fs::write(&path, format!("{entry}\n{entry}")).unwrap();
+        let mut log = GeminiLog::default();
+        log.read(&path, now - Duration::hours(24)).unwrap();
+        assert_eq!(log.times.len(), 1);
+        let mut f = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        writeln!(f).unwrap();
+        drop(f);
+        for _ in 0..2 {
+            log.read(&path, now - Duration::hours(24)).unwrap();
+        }
+        assert_eq!(log.times.len(), 2);
+        log.read(&path, now + Duration::seconds(1)).unwrap();
+        assert!(log.times.is_empty());
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn disabled_meter_ignores_data_and_does_not_scan() {
+        let mut subs = config::default_subscriptions();
+        for sub in &mut subs {
+            sub.enabled = false;
+        }
+        assert!(scan_local_telemetry(&subs, ScanMode::Manual).is_empty());
+        let mut tel = empty_telemetry("codex", "");
+        tel.detected = true;
+        tel.sync_mode = "exact-server".into();
+        tel.primary_used_pct = Some(89.);
+        assert!(!apply_telemetry_to_subscriptions(&mut subs, &[tel]));
+    }
+
+    #[test]
+    fn statusline_reads_only_gemini_quota_buckets() {
+        let data = json!({"quota":{"gemini-weekly":{"remaining_fraction":0.75},"gemini-5h":{"remaining_fraction":0.5},"claude-5h":{"remaining_fraction":0.1}}});
+        let s = parse_agy_status(&data).unwrap();
+        assert_eq!(s.five_hour_used_pct, Some(50.));
+        assert_eq!(s.weekly_used_pct, Some(25.));
+        assert!(
+            parse_agy_status(&json!({"quota":{"gemini-5h":{"remaining_fraction":3}}})).is_none()
+        );
+    }
+
+    #[test]
+    fn cli_counts_do_not_replace_antigravity_or_chat_quota() {
+        let mut subs = config::default_subscriptions();
+        for sub in &mut subs {
+            sub.enabled = true;
+            sub.primary_window.used = 37.0;
+        }
+        let mut tel = empty_telemetry("gemini", "");
+        tel.detected = true;
+        tel.sync_mode = "cli-hook".into();
+        tel.messages_last_24h = 2051;
+        assert!(apply_telemetry_to_subscriptions(&mut subs, &[tel]));
+        for sub in subs {
+            assert_eq!(
+                sub.primary_window.used,
+                if sub.provider == "gemini" {
+                    2051.0
+                } else {
+                    37.0
+                }
+            );
+        }
+    }
+
+    #[test]
     fn expired_cycles_keep_the_original_reset_time() {
         let mut window = config::default_subscriptions().remove(0).primary_window;
         let start = Utc.with_ymd_and_hms(2026, 1, 1, 2, 30, 0).unwrap();
@@ -3005,7 +2498,7 @@ mod tests {
         for sub in &mut subs {
             sub.auto_track_local = false;
         }
-        assert!(scan_local_telemetry(&subs, true).is_empty());
+        assert!(scan_local_telemetry(&subs, ScanMode::Manual).is_empty());
         let mut update = empty_telemetry("codex", "");
         update.detected = true;
         update.sync_mode = "exact-server".into();

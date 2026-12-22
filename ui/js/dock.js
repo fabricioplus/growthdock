@@ -1,4 +1,6 @@
+import { activeMeters, loadMeterChoices, meterName, meterReading, meters, selectedMeters } from "./ai-meters.js";
 import { renderPorts } from "./ports.js";
+import { describePowerPlans } from "./power-plans.js";
 import { setupSupport, setupDiagnostics } from "./support.js";
 import { cancelMouseCapture } from "./mouse-capture.js";
 import { openPreferences, setupPreferences, shortcutSettings, showSettingsError } from "./settings.js";
@@ -40,7 +42,6 @@ const state = {
   hasMissingIcons: false,
   pointer: { active: false, x: 0, y: 0 },
   currentScales: new Map(),
-  draggedItemId: null,
   modalOpen: false,
   contextMenuOpen: false,
   popover: {
@@ -86,12 +87,12 @@ const state = {
   weatherLoading: false,
   weatherLastFetchedAt: 0,
   devPorts: [],
-  devPortsIncludeAll: false,
+  devPortsIncludeAll: true,
   devPortsQuery: "",
   systemTray: { apps: [], networkOnline: true },
   lastTraySignature: "",
   trayPollCounter: 0,
-  renderSeq: 0,
+  iconRequests: new Map(),
   lastWindowsSignature: "",
   adaptiveIconSize: 50,
   adaptiveMaxScale: 1.62,
@@ -99,6 +100,7 @@ const state = {
 };
 
 const els = {
+  dockStage: document.querySelector(".dock-stage"),
   dockShell: document.getElementById("dock-shell"),
   pinnedItems: document.getElementById("pinned-items"),
   runningSep: document.getElementById("running-sep"),
@@ -122,7 +124,10 @@ const els = {
   powerBatteryFill: document.getElementById("power-battery-fill"),
   powerPlanShort: document.getElementById("power-plan-short"),
   powerPlanTooltip: document.getElementById("power-plan-tooltip"),
-  powerActivePlanBadge: document.getElementById("power-active-plan-badge"),
+  powerRemainingFill: document.getElementById("power-remaining-fill"),
+  powerMinutes: document.getElementById("pwr-minutes"),
+  powerDue: document.getElementById("power-due"),
+  powerSubmitLabel: document.getElementById("power-submit-label"),
   powerPlansList: document.getElementById("power-plans-list"),
   weatherDocklet: document.getElementById("weather-docklet"),
   weatherIconSlot: document.getElementById("weather-icon-slot"),
@@ -209,6 +214,21 @@ const els = {
   diagLogsView: document.getElementById("diag-logs-view"),
   toast: document.getElementById("toast"),
 };
+
+// El control de orden es opcional. Un módulo que no carga no debe impedir el arranque.
+let iconOrder = {
+  ordered(entries) {
+    entries.length = Math.min(entries.length, state.config.settings.windowGrouping === "separate" ? 12 : 10);
+  },
+  busy: () => false, dragging: () => false, keyboard: () => false,
+  actions: () => [], cancel() {},
+};
+
+function loadIconOrder() {
+  import("./icon-order.js").then(({setupIconOrder}) => {
+    iconOrder = setupIconOrder({state, els, invokeCmd, syncHitRect, closeSessionsPopover, showToast});
+  }).catch(() => showToast("No se pudo activar la organización de iconos."));
+}
 
 let toastTimer = null;
 function showToast(msg) {
@@ -437,8 +457,7 @@ function applySettingsToDom(settings) {
     `${Math.max(0, Number(settings.edgeOffsetPx ?? 12))}px`
   );
 
-  els.aiDocklet.hidden = !settings.showAiDocklet;
-  els.aiSep.hidden = !settings.showAiDocklet;
+  els.aiDocklet.hidden = els.aiSep.hidden = !settings.showAiDocklet || !activeMeters(state.config?.subscriptions).length;
   els.clockDocklet.hidden = !settings.showClockDocklet;
 
   const showRam = settings.showRamDocklet !== false;
@@ -484,10 +503,14 @@ async function resolveBaseIconForTarget(item, hwnd = null) {
     // Si falló antes, reintentar tras 4s (o inmediatamente si ahora tenemos HWND vivo de la ventana abierta)
     const shouldTry = Date.now() - lastFail > 4000 || (Boolean(hwnd) && lastFail > 0 && Date.now() - lastFail > 1200);
     if (shouldTry) {
-      const dataUrl = await invokeCmd("extract_icon", {
-        path: item.target || "",
-        hwnd: hwnd || null,
-      });
+      let request = state.iconRequests.get(key);
+      if (!request) {
+        request = invokeCmd("extract_icon", {path: item.target || "", hwnd: hwnd || null})
+          .catch(() => null)
+          .finally(() => state.iconRequests.delete(key));
+        state.iconRequests.set(key, request);
+      }
+      const dataUrl = await request;
       if (dataUrl) {
         state.iconDataCache.set(key, dataUrl);
         state.iconFailedAt.delete(key);
@@ -553,6 +576,30 @@ function applySolidToneClass(el, solidTone) {
   else if (solidTone === "mono-soft-dark") el.classList.add("icon-solid-soft-dark");
 }
 
+let pixelFontRequested = false;
+function loadPixelFont() {
+  if (pixelFontRequested) return;
+  pixelFontRequested = true;
+  const link = document.createElement("link");
+  link.rel = "stylesheet";
+  link.href = "https://cdn.jsdelivr.net/npm/@hackernoon/pixel-icon-library/fonts/iconfont.css";
+  document.head.appendChild(link);
+}
+
+// El botón se puede utilizar de inmediato. Cada icono se resuelve por separado,
+// sin retrasar el resto del dock por un disco lento o un acceso que ya no existe.
+function mountIcon(button, item, hwnd) {
+  const fallback = {type: "letter", content: (item.name || "A").slice(0, 2).toUpperCase()};
+  button.appendChild(buildVisualElement(fallback, item.name));
+  resolveIconForTarget(item, hwnd).then(info => {
+    if (!button.isConnected) return;
+    if (info.missingIcon) state.hasMissingIcons = true;
+    button.replaceChildren(buildVisualElement(info, item.name));
+  }).catch(() => {
+    if (button.isConnected) state.hasMissingIcons = true;
+  });
+}
+
 function buildVisualElement(iconInfo, name) {
   const wrap = document.createElement("div");
   wrap.className = "dock-item-visual";
@@ -580,6 +627,7 @@ function buildVisualElement(iconInfo, name) {
     };
     wrap.appendChild(img);
   } else if (iconInfo.type === "pixel-font") {
+    loadPixelFont();
     const glyph = document.createElement("i");
     glyph.className = `hn ${iconInfo.cls} dock-pixel-glyph`;
     glyph.setAttribute("aria-hidden", "true");
@@ -927,6 +975,11 @@ function closeSessionsPopover() {
 function positionSessionsPopover(anchorEl) {
   const pos = state.config?.settings?.position || "bottom";
   const aRect = anchorEl.getBoundingClientRect();
+  const strip = els.dockStage.getBoundingClientRect();
+  const available = pos === "bottom" ? aRect.top - strip.top - 32
+    : pos === "top" ? strip.bottom - aRect.bottom - 32 : strip.height - 32;
+  const height = Math.min(strip.height - 24, Math.max(120, Math.floor(available)));
+  els.sessionsPopover.style.setProperty("--session-space", height + "px");
   const pw = els.sessionsPopover.offsetWidth || 288;
   const ph = els.sessionsPopover.offsetHeight || 160;
 
@@ -943,14 +996,14 @@ function positionSessionsPopover(anchorEl) {
     top = aRect.top + aRect.height / 2 - ph / 2;
   }
 
-  left = Math.min(Math.max(10, left), window.innerWidth - pw - 10);
-  top = Math.min(Math.max(8, top), window.innerHeight - ph - 8);
+  left = Math.max(strip.left + 12, Math.min(left, strip.right - pw - 12));
+  top = Math.max(strip.top + 12, Math.min(top, strip.bottom - ph - 12));
   els.sessionsPopover.style.left = `${left}px`;
   els.sessionsPopover.style.top = `${top}px`;
 }
 
 function openSessionsPopover(anchorEl, appName, windows, launchTarget = null, launchArgs = null) {
-  if (!windows || windows.length === 0) return;
+  if (!windows?.length || state.contextMenuOpen || state.modalOpen || iconOrder.busy()) return;
   cancelPopoverHide();
 
   if (state.popover.anchorEl && state.popover.anchorEl !== anchorEl) {
@@ -1147,7 +1200,7 @@ function makeWindowsSignature(windows) {
 // ==================== RENDERIZADO DE ITEMS FIJADOS Y VENTANAS ACTIVAS ====================
 async function renderDockItems() {
   if (!state.config) return false;
-  const mySeq = ++state.renderSeq;
+  if (state.popover.open || state.contextMenuOpen || iconOrder.busy()) return false;
   const grouping = getGroupingMode();
   const isStacked = grouping === "stacked";
   const mergePinned = state.config.settings.mergePinnedRunning !== false;
@@ -1210,7 +1263,6 @@ async function renderDockItems() {
           exePath: group.find((w) => w.exePath)?.exePath || "",
           isExtraInstance: false,
         });
-        if (runningEntries.length >= 10) break;
       }
     } else {
       for (const w of remaining) {
@@ -1221,39 +1273,24 @@ async function renderDockItems() {
           exePath: w.exePath,
           isExtraInstance: pinnedExes.has(normalizeExeStem(w.exeName || w.exePath)),
         });
-        if (runningEntries.length >= 12) break;
       }
     }
   }
 
-  // Resolver TODOS los iconos en paralelo (10x más rápido y sin abortar renders a mitad de camino)
-  const [pinnedIcons, runningIcons] = await Promise.all([
-    Promise.all(
-      pinnedPlan.map((p) =>
-        p.isSep ? Promise.resolve(null) : resolveIconForTarget(p.item, p.boundWindows[0]?.hwnd || null)
-      )
-    ),
-    Promise.all(
-      runningEntries.map((entry) =>
-        resolveIconForTarget(
-          { name: entry.appName, target: entry.exePath, kind: "app" },
-          entry.windows[0]?.hwnd || null
-        )
-      )
-    ),
-  ]);
+  iconOrder.ordered(runningEntries);
 
-  // Una consulta que arrancó antes del hover puede terminar con la lista abierta.
-  // Mantener su ancla hasta que el usuario elija la sesión o abandone el menú.
-  if (mySeq !== state.renderSeq || state.popover.open) return false;
+  // El dock arranca sin foco. Solo restaurarlo si ya estaba en uno de sus botones.
+  const focused = document.hasFocus() ? document.activeElement?.closest(".dock-item") : null;
+  const focusKey = focused?.dataset.magKey;
+  const ordering = iconOrder.keyboard();
 
   const pinnedFrag = document.createDocumentFragment();
   const runningFrag = document.createDocumentFragment();
   const baseSize = state.adaptiveIconSize || state.config.settings.iconSize || 50;
   let renderedItemCount = 0;
-  let anyMissingIcon = false;
+  state.hasMissingIcons = false;
 
-  pinnedPlan.forEach((p, idx) => {
+  pinnedPlan.forEach((p) => {
     const { item } = p;
     if (p.isSep) {
       const sep = document.createElement("div");
@@ -1265,8 +1302,6 @@ async function renderDockItems() {
     }
 
     const { allMatches, boundWindows } = p;
-    const iconInfo = pinnedIcons[idx];
-    if (iconInfo?.missingIcon) anyMissingIcon = true;
 
     const magKey = `pinned:${item.id}`;
     const prevScale = state.currentScales.get(magKey) ?? 1.0;
@@ -1278,12 +1313,12 @@ async function renderDockItems() {
     el.dataset.itemId = item.id;
     el.style.width = `${initPx}px`;
     el.style.height = `${initPx}px`;
-    el.draggable = true;
 
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "dock-item-btn";
-    btn.appendChild(buildVisualElement(iconInfo, item.name));
+    btn.setAttribute("aria-label", item.name);
+    mountIcon(btn, item, boundWindows[0]?.hwnd || null);
 
     const tooltip = document.createElement("span");
     tooltip.className = "dock-tooltip";
@@ -1334,42 +1369,13 @@ async function renderDockItems() {
 
     el.addEventListener("contextmenu", (ev) => openItemContextMenu(ev, item, allMatches));
 
-    // Reordenamiento interno por arrastre
-    el.addEventListener("dragstart", () => {
-      state.draggedItemId = item.id;
-      el.style.opacity = "0.55";
-    });
-    el.addEventListener("dragend", () => {
-      state.draggedItemId = null;
-      el.style.opacity = "1";
-    });
-    el.addEventListener("dragover", (ev) => {
-      if (state.draggedItemId && state.draggedItemId !== item.id) {
-        ev.preventDefault();
-      }
-    });
-    el.addEventListener("drop", async (ev) => {
-      ev.preventDefault();
-      if (!state.draggedItemId || state.draggedItemId === item.id) return;
-      const items = [...state.config.items];
-      const fromIdx = items.findIndex((x) => x.id === state.draggedItemId);
-      const toIdx = items.findIndex((x) => x.id === item.id);
-      if (fromIdx < 0 || toIdx < 0) return;
-      const [moved] = items.splice(fromIdx, 1);
-      items.splice(toIdx, 0, moved);
-      state.config = await invokeCmd("save_dock_items", { items });
-      await renderDockItems();
-    });
-
     pinnedFrag.appendChild(el);
     renderedItemCount += 1;
   });
 
   const runningCount = runningEntries.length;
-  runningEntries.forEach((entry, idx) => {
+  runningEntries.forEach((entry) => {
     const primaryWin = entry.windows[0];
-    const iconInfo = runningIcons[idx];
-    if (iconInfo?.missingIcon) anyMissingIcon = true;
 
     const prevScale = state.currentScales.get(entry.key) ?? 1.0;
     const initPx = (baseSize * prevScale).toFixed(1);
@@ -1383,7 +1389,8 @@ async function renderDockItems() {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "dock-item-btn";
-    btn.appendChild(buildVisualElement(iconInfo, entry.appName));
+    btn.setAttribute("aria-label", entry.appName);
+    mountIcon(btn, {name: entry.appName, target: entry.exePath, kind: "app"}, primaryWin.hwnd);
 
     const tooltip = document.createElement("span");
     tooltip.className = "dock-tooltip";
@@ -1420,12 +1427,17 @@ async function renderDockItems() {
     renderedItemCount += 1;
   });
 
-  state.hasMissingIcons = anyMissingIcon;
 
   // Intercambio atómico del DOM (cero parpadeo y cero duplicación por renders concurrentes)
   els.pinnedItems.replaceChildren(pinnedFrag);
   els.runningItems.replaceChildren(runningFrag);
   els.runningSep.hidden = runningCount === 0;
+  if (focusKey) {
+    const replacement = [...els.dockShell.querySelectorAll(".dock-item")]
+      .find(node => node.dataset.magKey === focusKey)?.querySelector("button");
+    replacement?.focus({preventScroll: true});
+    if (ordering) replacement?.classList.add("ordering");
+  }
 
   computeAdaptiveSizes(renderedItemCount);
   const adapted = state.adaptiveIconSize;
@@ -1445,16 +1457,14 @@ function shortLabelForSub(sub) {
   const p = (sub.provider || "").toLowerCase();
   if (p === "codex") return "Codex";
   if (p === "claude-code") return "Claude";
-  if (p === "gemini") return "Gemini";
+  if (p === "gemini") return "Gemini CLI";
+  if (p === "gemini-chat") return "Gemini";
+  if (p === "antigravity") return "AGY";
   return sub.name.slice(0, 8);
 }
 
 function ultraShortTagForSub(sub) {
-  const p = (sub.provider || "").toLowerCase();
-  if (p === "codex") return "CDX";
-  if (p === "claude-code") return "CLD";
-  if (p === "gemini") return "GEM";
-  return (sub.name || "IA").replace(/\s+/g, "").slice(0, 3).toUpperCase();
+  return meters.find(m => m[0] === sub.provider)?.[3] || (sub.name || "IA").slice(0, 3).toUpperCase();
 }
 
 function compactCountdown(isoString) {
@@ -1479,7 +1489,9 @@ function shortCycleTag(win) {
 function pickDockWindow(sub) {
   const p = sub.primaryWindow;
   const s = sub.secondaryWindow;
-  if (!s) {
+  const reading = meterReading(sub);
+  if (!reading.primaryValid && reading.secondaryValid) return {win:s, tag:shortCycleTag(s), secondary:null};
+  if (!s || !reading.secondaryValid) {
     return { win: p, tag: shortCycleTag(p), secondary: null };
   }
   const pPct = calcPct(p);
@@ -1492,7 +1504,8 @@ function pickDockWindow(sub) {
 
 function renderAiDocklet(force = false) {
   if (!state.config) return;
-  const subs = state.config.subscriptions || [];
+  const subs = activeMeters(state.config.subscriptions);
+  els.aiDocklet.hidden = els.aiSep.hidden = !state.config.settings?.showAiDocklet || !subs.length;
   const style = state.config.settings?.aiDockletStyle || "compact-stack";
   const isCompact = style === "compact-stack";
 
@@ -1501,10 +1514,9 @@ function renderAiDocklet(force = false) {
     style +
     "|" +
     subs
-      .slice(0, isCompact ? 3 : 4)
       .map((s) => {
         const p = pickDockWindow(s);
-        return `${s.id}:${calcPct(p.win)}:${p.tag}:${compactCountdown(p.win.nextResetAt)}`;
+        return `${s.id}:${p.win.used}:${p.tag}:${compactCountdown(p.win.nextResetAt)}:${meterReading(s).label}:${p.secondary?.used}`;
       })
       .join(",");
   if (!force && sig === state.lastAiDockletSignature) {
@@ -1515,77 +1527,46 @@ function renderAiDocklet(force = false) {
   els.aiDocklet.classList.toggle("style-compact", isCompact);
   const frag = document.createDocumentFragment();
 
-  if (isCompact) {
-    // Estilo 2: 1 sola columna × 3 filas ultra-compactas (Codex, Claude, Gemini)
-    for (const sub of subs.slice(0, 3)) {
-      const picked = pickDockWindow(sub);
-      const pct = calcPct(picked.win);
-      const remPct = Math.max(0, 100 - pct);
-      const resetText = compactCountdown(picked.win.nextResetAt);
-      const threshold = sub.alertThresholdPct || 80;
-      const color =
-        pct >= 95 ? "var(--meter-crit, #f87171)" : pct >= threshold ? "var(--meter-warn, #fbbf24)" :
-          `var(--meter-ink, ${accentColor(sub.accentColor)})`;
-
-      const row = document.createElement("div");
-      row.className = "ai-compact-row";
-      if (pct >= 95) row.classList.add("alert-crit");
-      else if (pct >= threshold) row.classList.add("alert-warn");
-
-      const secInfo = picked.secondary
-        ? ` | ${picked.secondary.label}: ${calcPct(picked.secondary)}% usado`
-        : "";
-      row.title = `${sub.name} (${sub.planName || "Plan"}) · ${picked.win.label}: ${pct}% usado (${remPct}% restante) · Restablece en ${formatShortCountdown(picked.win.nextResetAt)}${secInfo}`;
-
-      row.innerHTML = `
-        <span class="ai-dot" style="background:${color};box-shadow:var(--meter-glow, 0 0 6px ${color})"></span>
-        <span class="ai-compact-tag">${escapeHtml(ultraShortTagForSub(sub))}</span>
-        <span class="ai-compact-bar">
-          <span class="ai-compact-bar-fill" style="display:block;width:${pct}%;background:${color}"></span>
-        </span>
-        <span class="ai-compact-pct">${pct}%</span>
-        <span class="ai-compact-reset">${picked.tag}·${resetText}</span>
-      `;
-      frag.appendChild(row);
-    }
-  } else {
-    // Estilo 1: Tarjetas horizontales lado a lado
-    for (const sub of subs.slice(0, 4)) {
-      const picked = pickDockWindow(sub);
-      const pct = calcPct(picked.win);
-      const remPct = Math.max(0, 100 - pct);
-      const resetText = formatShortCountdown(picked.win.nextResetAt);
-      const threshold = sub.alertThresholdPct || 80;
-
-      const pill = document.createElement("div");
-      pill.className = "ai-pill-mini";
-      if (pct >= 95) pill.classList.add("alert-crit");
-      else if (pct >= threshold) pill.classList.add("alert-warn");
-
-      const color =
-        pct >= 95 ? "var(--meter-crit, #f87171)" : pct >= threshold ? "var(--meter-warn, #fbbf24)" :
-          `var(--meter-ink, ${accentColor(sub.accentColor)})`;
-
-      const secInfo = picked.secondary
-        ? ` | ${picked.secondary.label}: ${calcPct(picked.secondary)}% usado`
-        : "";
-      pill.title = `${sub.name} · ${picked.win.label}: ${pct}% usado (${remPct}% restante)${secInfo}`;
-
-      pill.innerHTML = `
-        <div class="ai-pill-top">
-          <span class="ai-pill-name">
-            <span class="ai-dot" style="background:${color};box-shadow:var(--meter-glow, 0 0 8px ${color})"></span>
-            ${escapeHtml(shortLabelForSub(sub))}
-          </span>
-          <span class="ai-pill-pct">${pct}%</span>
-        </div>
-        <div class="ai-mini-bar">
-          <div class="ai-mini-bar-fill" style="width:${pct}%;background:${color}"></div>
-        </div>
-        <span class="ai-pill-reset">${picked.tag} · ↺ ${resetText}</span>
-      `;
-      frag.appendChild(pill);
-    }
+  els.aiDocklet.classList.toggle("many-meters", subs.length > 3);
+  for (const sub of subs) {
+    const {win, secondary, tag} = pickDockWindow(sub);
+    const {count, available, paused, label} = meterReading(sub);
+    const pct = available && !count ? calcPct(win) : 0;
+    const display = !available ? "—" : count ? String(win.used) : pct + "%";
+    const caption = !available ? label : count ? "sol. / 24h"
+      : tag + (win.nextResetAt ? " · " + compactCountdown(win.nextResetAt) : "");
+    const threshold = sub.alertThresholdPct || 80;
+    const row = document.createElement("div");
+    row.className = isCompact ? "ai-compact-row" : "ai-pill-mini";
+    if (pct >= 95) row.classList.add("alert-crit");
+    else if (pct >= threshold) row.classList.add("alert-warn");
+    if (paused) row.style.opacity = "0.55";
+    const color = !available ? "var(--text-secondary)" :
+      pct >= 95 ? "var(--meter-crit, #f87171)" : pct >= threshold ? "var(--meter-warn, #fbbf24)" :
+      `var(--meter-ink, ${accentColor(sub.accentColor)})`;
+    const detail = !available ? "" : count ? ` · ${display} solicitudes en 24 h` :
+      ` · ${win.label} · ${pct}% usado (${100 - pct}% restante)` +
+      (win.nextResetAt ? " · Reinicio en " + formatShortCountdown(win.nextResetAt) : "") +
+      (secondary ? ` · ${secondary.label} · ${calcPct(secondary)}% usado` : "");
+    row.title = meterName(sub) + " · " + label + detail;
+    const dot = `<span class="ai-dot" style="background:${color}"></span>`;
+    const value = escapeHtml(display);
+    const text = escapeHtml(caption);
+    row.innerHTML = isCompact ? `
+      ${dot}<span class="ai-compact-tag">${escapeHtml(ultraShortTagForSub(sub))}</span>
+      <span class="ai-compact-bar" style="visibility:${count || !available ? "hidden" : "visible"}">
+        <span class="ai-compact-bar-fill" style="display:block;width:${pct}%;background:${color}"></span>
+      </span>
+      <span class="ai-compact-pct">${value}</span><span class="ai-compact-reset">${text}</span>
+    ` : `
+      <div class="ai-pill-top"><span class="ai-pill-name">${dot}${escapeHtml(shortLabelForSub(sub))}</span>
+        <span class="ai-pill-pct">${value}</span></div>
+      <div class="ai-mini-bar" style="visibility:${count || !available ? "hidden" : "visible"}">
+        <div class="ai-mini-bar-fill" style="width:${pct}%;background:${color}"></div>
+      </div>
+      <span class="ai-pill-reset">${text}</span>
+    `;
+    frag.appendChild(row);
   }
 
   els.aiDocklet.replaceChildren(frag);
@@ -1595,7 +1576,7 @@ function renderAiDocklet(force = false) {
 // ==================== MOTOR DE MAGNIFICACIÓN PARABÓLICA (2 PASADAS ESTILO MACOS) ====================
 let lastSyncMagTime = 0;
 function animateMagnification(nowTs = 0) {
-  if (state.config && !state.modalOpen) {
+  if (state.config && !state.modalOpen && !iconOrder.dragging()) {
     const settings = state.config.settings;
     const baseSize = state.adaptiveIconSize || settings.iconSize || 50;
     const maxScale = state.adaptiveMaxScale || settings.magnification || 1.62;
@@ -1675,6 +1656,7 @@ function syncHitRect() {
   hitRectScheduled = true;
   requestAnimationFrame(() => {
     hitRectScheduled = false;
+    if (overlayChanging) return;
 
     // No sobrescribir el rect visible mientras el dock está deslizado fuera de pantalla por Auto-Hide
     if (document.body.dataset.revealed === "false" && !state.modalOpen && !state.contextMenuOpen) {
@@ -1683,10 +1665,17 @@ function syncHitRect() {
 
     const vw = Math.max(1, window.innerWidth);
     const vh = Math.max(1, window.innerHeight);
-    const rect = els.dockShell.getBoundingClientRect();
+    // Medir el lugar de destino, sin el translate de entrada o salida. La franja
+    // puede empezar lejos del origen de la ventana en los bordes inferior y derecho.
+    const shell = els.dockShell;
+    const stage = shell.offsetParent?.getBoundingClientRect();
+    const rect = {
+      left: (stage?.left ?? 0) + shell.offsetLeft,
+      top: (stage?.top ?? 0) + shell.offsetTop,
+      width: shell.offsetWidth,
+      height: shell.offsetHeight,
+    };
     if (rect.width <= 0 || rect.height <= 0) return;
-
-    const modalOpen = state.modalOpen || state.contextMenuOpen;
 
     let popoverRect = null;
     if (state.popover.open) {
@@ -1713,8 +1702,16 @@ function syncHitRect() {
         width: normW,
         height: normH,
       },
+      surfaceRect: {
+        x: rect.left / vw,
+        y: rect.top / vh,
+        width: rect.width / vw,
+        height: rect.height / vh,
+      },
       popoverRect,
-      modalOpen,
+      menuOpen: state.contextMenuOpen,
+      draggingIcon: iconOrder.dragging(),
+      keyboardOrdering: Boolean(iconOrder.keyboard()),
     });
   });
 }
@@ -1751,6 +1748,7 @@ function updateSelectedIconPreview() {
     };
     els.iconSelectedThumb.appendChild(img);
   } else if (resolved.type === "pixel-font") {
+    loadPixelFont();
     els.iconSelectedThumb.innerHTML = `<i class="hn ${escapeHtml(resolved.cls)}"></i>`;
   } else if (resolved.type === "svg") {
     els.iconSelectedThumb.innerHTML = resolved.content || "✨";
@@ -1964,6 +1962,7 @@ function renderIconPicker() {
       els.iconPackGrid.appendChild(customTile);
     }
   } else if (style === "pixel") {
+    loadPixelFont();
     for (const icon of PIXEL_HN_ICONS) {
       if (q && !`${icon.label} ${icon.keywords} ${icon.cls}`.toLowerCase().includes(q)) continue;
       const token = `hn:${icon.cls}`;
@@ -2194,6 +2193,10 @@ function showContextMenuAt(x, y, actions) {
     btn.type = "button";
     btn.className = `ctx-item${act.danger ? " danger" : ""}`;
     btn.textContent = act.label;
+    if (act.plan) {
+      applyPlanStyle(btn, act.plan);
+      btn.setAttribute("aria-pressed", String(act.plan.active));
+    }
     btn.addEventListener("click", () => {
       closeContextMenu();
       act.onClick();
@@ -2202,12 +2205,15 @@ function showContextMenuAt(x, y, actions) {
   }
 
   els.contextMenu.classList.add("open");
+  const strip = els.dockStage.getBoundingClientRect();
+  els.contextMenu.style.maxHeight = (strip.height - 16) + "px";
+  els.contextMenu.style.overflowY = "auto";
   const mw = els.contextMenu.offsetWidth || 200;
   const mh = els.contextMenu.offsetHeight || 160;
   const pos = state.config?.settings?.position || "bottom";
-  const left = Math.min(Math.max(8, x), window.innerWidth - mw - 8);
+  const left = Math.max(strip.left + 8, Math.min(x, strip.right - mw - 8));
   const rawTop = pos === "top" ? y + 6 : y - mh - 6;
-  const top = Math.min(Math.max(8, rawTop), window.innerHeight - mh - 8);
+  const top = Math.max(strip.top + 8, Math.min(rawTop, strip.bottom - mh - 8));
   els.contextMenu.style.left = `${left}px`;
   els.contextMenu.style.top = `${top}px`;
   state.contextMenuOpen = true;
@@ -2218,7 +2224,6 @@ function openItemContextMenu(ev, item, runningMatches = []) {
   ev.preventDefault();
   ev.stopPropagation();
   const items = state.config.items;
-  const idx = items.findIndex((i) => i.id === item.id);
 
   const actions = [];
   if (item.kind !== "separator") {
@@ -2245,29 +2250,7 @@ function openItemContextMenu(ev, item, runningMatches = []) {
     actions.push("sep");
   }
 
-  if (idx > 0) {
-    actions.push({
-      label: "Mover antes",
-      onClick: async () => {
-        const next = [...items];
-        [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
-        state.config = await invokeCmd("save_dock_items", { items: next });
-        await renderDockItems();
-      },
-    });
-  }
-  if (idx >= 0 && idx < items.length - 1) {
-    actions.push({
-      label: "Mover después",
-      onClick: async () => {
-        const next = [...items];
-        [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
-        state.config = await invokeCmd("save_dock_items", { items: next });
-        await renderDockItems();
-      },
-    });
-  }
-
+  actions.push(...iconOrder.actions(ev.currentTarget));
   actions.push("sep");
   actions.push({
     label: "Quitar del Dock",
@@ -2313,6 +2296,8 @@ function openRunningContextMenu(ev, win, allWindows = [win]) {
       },
     }] : []),
     "sep",
+    ...iconOrder.actions(ev.currentTarget),
+    "sep",
     {
       label: allWindows.length > 1 ? `Cerrar ventanas (${allWindows.length})` : "Cerrar ventana",
       danger: true,
@@ -2326,60 +2311,95 @@ function openRunningContextMenu(ev, win, allWindows = [win]) {
   ]);
 }
 
-function waitAnimationFrame() {
-  return new Promise((resolve) => requestAnimationFrame(() => resolve()));
-}
-
-function waitViewportForModalMode(expectFullscreen, prevHeight, prevWidth) {
+// Solo se espera cuando cambió la superficie nativa. Las dimensiones CSS
+// redondeadas sirven para terminar antes, nunca para rechazar un panel visible.
+function waitViewportForModalMode([width, height]) {
   return new Promise((resolve) => {
-    const start = performance.now();
-    const check = () => {
-      const h = window.innerHeight;
-      const w = window.innerWidth;
-      const changed = Math.abs(h - prevHeight) > 40 || Math.abs(w - prevWidth) > 40;
-      const matches = expectFullscreen
-        ? changed || (h >= screen.height * 0.72 && w >= screen.width * 0.72)
-        : changed || h <= screen.height * 0.75 || w <= screen.width * 0.75;
-      if (matches || performance.now() - start > 140) {
-        requestAnimationFrame(() => resolve());
-      } else {
-        requestAnimationFrame(check);
+    let frame;
+    let previous;
+    const timeout = setTimeout(() => {
+      cancelAnimationFrame(frame);
+      resolve();
+    }, 250);
+    function sample() {
+      const w = Math.round(window.innerWidth * window.devicePixelRatio);
+      const h = Math.round(window.innerHeight * window.devicePixelRatio);
+      const current = w + "x" + h;
+      if (current === previous && Math.abs(w - width) <= 2 && Math.abs(h - height) <= 2) {
+        clearTimeout(timeout);
+        resolve();
+        return;
       }
-    };
-    requestAnimationFrame(check);
+      previous = current;
+      frame = requestAnimationFrame(sample);
+    }
+    frame = requestAnimationFrame(sample);
   });
 }
 
+let overlayChanging = false;
+let pendingPanel = null;
+
+function cancelPendingPanel() {
+  if (!pendingPanel) return;
+  pendingPanel.trigger.removeAttribute("aria-busy");
+  pendingPanel = null;
+}
+
+// La consulta se realiza con el dock operativo. Una respuesta tardía no puede
+// reabrir un panel cancelado ni modificar el tamaño de otro ya visible.
+async function openPreparedPanel(panel, trigger, prepare) {
+  if (state.modalOpen || overlayChanging || pendingPanel?.panel === panel) return;
+  closeSessionsPopover();
+  cancelPendingPanel();
+  const request = {panel, trigger};
+  pendingPanel = request;
+  trigger.setAttribute("aria-busy", "true");
+  try {
+    const render = await prepare();
+    if (pendingPanel !== request) return;
+    render();
+    if (!await setModalOverlay(true)) return;
+    panel.classList.add("open");
+  } catch (error) {
+    if (pendingPanel === request) showToast(String(error));
+  } finally {
+    if (pendingPanel === request) cancelPendingPanel();
+  }
+}
+
 async function setModalOverlay(open) {
+  if (overlayChanging || open === state.modalOpen) return false;
+  cancelPendingPanel();
+  overlayChanging = true;
   state.modalOpen = open;
-  if (open) {
-    state.pointer.active = false;
-  }
-
-  const prevH = window.innerHeight;
-  const prevW = window.innerWidth;
-
-  // 1) Ocultar el framebuffer del dock 1 frame antes de redimensionar el HWND:
-  //    evita que DirectComposition pinte el dock viejo en y=0 durante el cambio de tamaño.
+  state.pointer.active = false;
   document.body.dataset.modalTransition = "true";
-  await waitAnimationFrame();
-
-  // 2) Cambiar tamaño y posición del HWND atómicamente vía Win32 SetWindowPos
-  await invokeCmd("set_modal_overlay_mode", { active: open });
-
-  // 3) Esperar a que WebView2 termine el layout del nuevo viewport antes de volver a pintar
-  await waitViewportForModalMode(open, prevH, prevW);
-
-  if (!open) {
-    computeAdaptiveSizes();
-  }
-  delete document.body.dataset.modalTransition;
-  syncHitRect();
-  if (!open) {
-    setTimeout(() => {
+  try {
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    const target = await invokeCmd("set_modal_overlay_mode", {active: open});
+    // Al quitar únicamente el recorte, la ventana ya tiene su tamaño definitivo.
+    // En una pantalla con escalado puede diferir del monitor por varios píxeles.
+    if (target && (target.resized || !window.innerWidth || !window.innerHeight)) {
+      await waitViewportForModalMode(target.size);
+    }
+    if (open && (!window.innerWidth || !window.innerHeight)) {
+      throw new Error("El dock todavía no tiene un área visible para abrir el panel.");
+    }
+    if (width !== window.innerWidth || height !== window.innerHeight || target?.resized) {
       computeAdaptiveSizes();
-      syncHitRect();
-    }, 180);
+    }
+    return true;
+  } catch (error) {
+    state.modalOpen = false;
+    if (open) await invokeCmd("set_modal_overlay_mode", {active: false}).catch(() => {});
+    showToast(String(error));
+    return false;
+  } finally {
+    overlayChanging = false;
+    delete document.body.dataset.modalTransition;
+    syncHitRect();
   }
 }
 
@@ -2415,6 +2435,7 @@ async function openSettingsModal() {
   document.getElementById("set-autohide-delay").value = delaySec.toFixed(1);
   document.getElementById("lbl-autohide-delay").textContent = delaySec.toFixed(1);
   document.getElementById("set-reflections").checked = Boolean(s.showReflections);
+  document.getElementById("set-icons-locked").checked = Boolean(s.iconsLocked);
   document.getElementById("set-running").checked = Boolean(s.showRunningApps);
   const mergeEl = document.getElementById("set-merge-pinned-running");
   if (mergeEl) mergeEl.checked = s.mergePinnedRunning !== false;
@@ -2443,8 +2464,9 @@ async function openSettingsModal() {
   els.diskSelectorRow.hidden = !(s.showDiskDocklet !== false);
   loadAvailableDisks();
   openPreferences(s);
+  loadMeterChoices(state.config.subscriptions || []);
 
-  await setModalOverlay(true);
+  if (!await setModalOverlay(true)) return;
   els.settingsModal.classList.add("open");
 }
 
@@ -2491,11 +2513,32 @@ function formatTimerSec(totalSeconds) {
   return `${pad(mins)}:${pad(secs)}`;
 }
 
+function updatePowerDue(now = new Date()) {
+  const minutes = els.powerMinutes;
+  let due = "De 1 a 1440 min";
+  if (minutes.validity.valid) {
+    const end = new Date(now.getTime() + minutes.valueAsNumber * 60_000);
+    const day = end.getDate() === now.getDate() ? "Hoy" : "Mañana";
+    const time = [end.getHours(), end.getMinutes()].map(n => String(n).padStart(2, "0")).join(":");
+    due = day + " a las " + time;
+  }
+  if (els.powerDue.value !== due) els.powerDue.value = due;
+}
+
+function updatePowerPreview() {
+  for (const preset of els.powerTimerForm.querySelectorAll("[data-preset-min]")) {
+    preset.setAttribute("aria-pressed", String(Number(preset.dataset.presetMin) === els.powerMinutes.valueAsNumber));
+  }
+  updatePowerDue();
+}
+
 function renderPowerTimerStatus(status) {
   if (status) {
     state.powerTimer = status;
   }
   const t = state.powerTimer;
+  const submitLabel = t?.active ? "Reprogramar" : "Programar";
+  if (els.powerSubmitLabel.textContent !== submitLabel) els.powerSubmitLabel.textContent = submitLabel;
   if (!t || !t.active) {
     els.btnPower.classList.remove("has-timer");
     els.powerMiniCountdown.hidden = true;
@@ -2527,105 +2570,64 @@ function renderPowerTimerStatus(status) {
   els.powerActiveBanner.hidden = false;
   els.powerActiveTitle.textContent = `${t.label}${t.repeat ? " (recurrente)" : ""}`;
   els.powerActiveTime.textContent = formatted;
+  const total = Math.max(1, t.durationMinutes * 60);
+  els.powerRemainingFill.style.width = Math.min(100, Math.max(0, rem / total * 100)) + "%";
   syncHitRect();
 }
 
-function classifyPowerPlan(name) {
-  const lower = (name || "").toLowerCase();
-  if (
-    lower.includes("alto") ||
-    lower.includes("high") ||
-    lower.includes("máximo") ||
-    lower.includes("maximo") ||
-    lower.includes("ultimate")
-  ) {
-    return { level: "performance", pct: 100, shortName: "Alto rend." };
-  }
-  if (
-    lower.includes("ahorro") ||
-    lower.includes("economiz") ||
-    lower.includes("saver") ||
-    lower.includes("bajo")
-  ) {
-    return { level: "saver", pct: 30, shortName: "Ahorro" };
-  }
-  return {
-    level: "balanced",
-    pct: 60,
-    shortName: lower.includes("equilibr") || lower.includes("balanc")
-      ? "Equilib."
-      : (name || "Plan").slice(0, 10),
-  };
+function applyPlanStyle(element, plan) {
+  element.dataset.planLevel = plan?.level || "balanced";
+  element.style.setProperty("--custom-plan", plan?.color || "");
 }
 
-function renderPowerPlans() {
-  const plans = state.powerPlans || [];
-  const activePlan = plans.find((p) => p.active);
-  if (activePlan) {
-    const info = classifyPowerPlan(activePlan.name);
-    els.powerPlanDocklet.dataset.planLevel = info.level;
-    els.powerBatteryFill.style.width = `${info.pct}%`;
-    if (els.powerPlanShort) {
-      els.powerPlanShort.textContent = activePlan.name || info.shortName;
-    }
-    if (els.powerPlanTooltip) {
-      els.powerPlanTooltip.textContent = `${activePlan.name} (${info.pct}%)`;
-    }
-    els.powerPlanDocklet.title = `Plan de energía: ${activePlan.name} (${info.pct}%) · clic para ver o cambiar`;
-    if (els.powerActivePlanBadge) {
-      els.powerActivePlanBadge.dataset.planLevel = info.level;
-      els.powerActivePlanBadge.textContent = `${activePlan.name} · ${info.pct}%`;
-    }
-  } else {
-    els.powerPlanDocklet.dataset.planLevel = "balanced";
-    els.powerBatteryFill.style.width = "60%";
-    if (els.powerPlanShort) {
-      els.powerPlanShort.textContent = "Equilib.";
-    }
-    if (els.powerPlanTooltip) {
-      els.powerPlanTooltip.textContent = "Plan de energía (60%)";
-    }
-    if (els.powerActivePlanBadge) {
-      els.powerActivePlanBadge.dataset.planLevel = "balanced";
-      els.powerActivePlanBadge.textContent = "Equilibrado · 60%";
-    }
+async function activatePowerPlan(plan) {
+  if (plan.active) return;
+  try {
+    const updated = await invokeCmd("set_power_plan", { guid: plan.guid });
+    if (Array.isArray(updated)) renderPowerPlans(updated);
+    showToast(`Plan de energía: ${plan.name}`);
+  } catch (err) {
+    showToast(String(err));
   }
+}
+
+function renderPowerPlans(rawPlans) {
+  const plans = describePowerPlans(rawPlans);
+  state.powerPlans = plans;
+  const active = plans.find(plan => plan.active);
+  applyPlanStyle(els.powerPlanDocklet, active);
+  els.powerBatteryFill.style.width = `${active?.fill ?? 60}%`;
+  els.powerPlanShort.textContent = active?.name || "Equilib.";
+  els.powerPlanTooltip.textContent = active?.label || "Plan de energía";
+  els.powerPlanDocklet.title = active
+    ? `Plan de energía: ${active.label} · clic para ver o cambiar`
+    : "Ver planes de energía";
+  els.powerPlanDocklet.setAttribute("aria-label", active ? `Plan de energía activo: ${active.name}` : "Plan de energía");
 
   els.powerPlansList.innerHTML = "";
   if (plans.length === 0) {
-    els.powerPlansList.innerHTML = `<span style="font-size:11px;color:var(--text-muted)">No se detectaron planes de energía.</span>`;
+    els.powerPlansList.textContent = "No se detectaron planes de energía.";
     return;
   }
 
   for (const plan of plans) {
-    const info = classifyPowerPlan(plan.name);
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = `power-plan-btn${plan.active ? " active" : ""}`;
-    btn.dataset.planLevel = info.level;
+    applyPlanStyle(btn, plan);
+    btn.setAttribute("aria-pressed", String(plan.active));
+    btn.title = plan.name;
     btn.innerHTML = `
       <span class="battery-row" aria-hidden="true">
         <span class="battery-shell" style="width:20px;height:10px">
-          <span class="battery-fill" style="width:${info.pct}%"></span>
+          <span class="battery-fill" style="width:${plan.fill}%"></span>
         </span>
         <span class="battery-cap" style="height:5px"></span>
       </span>
-      <span>${escapeHtml(plan.name)}</span>
-      <span style="font-family:var(--font-mono);font-size:10px;opacity:0.8">${info.pct}%</span>
+      <span class="plan-name">${escapeHtml(plan.name)}</span>
+      <svg class="plan-check" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 8 3.5 3.5L13 5"/></svg>
     `;
-    btn.addEventListener("click", async () => {
-      if (plan.active) return;
-      try {
-        const updated = await invokeCmd("set_power_plan", { guid: plan.guid });
-        if (Array.isArray(updated)) {
-          state.powerPlans = updated;
-          renderPowerPlans();
-        }
-        showToast(`Plan de energía: ${plan.name} (${info.pct}%)`);
-      } catch (err) {
-        showToast(String(err));
-      }
-    });
+    btn.addEventListener("click", () => activatePowerPlan(plan));
     els.powerPlansList.appendChild(btn);
   }
   syncHitRect();
@@ -2634,26 +2636,26 @@ function renderPowerPlans() {
 async function loadPowerPlans() {
   try {
     const plans = await invokeCmd("list_power_plans");
-    if (Array.isArray(plans)) {
-      state.powerPlans = plans;
-      renderPowerPlans();
-    }
+    if (Array.isArray(plans)) renderPowerPlans(plans);
   } catch {
     // ignorar si powercfg no está disponible
   }
 }
 
-async function openPowerModal() {
-  closeSessionsPopover();
-  const [status] = await Promise.allSettled([
-    invokeCmd("get_power_timer_status"),
-    loadPowerPlans(),
-  ]);
-  if (status.status === "fulfilled" && status.value) {
-    renderPowerTimerStatus(status.value);
-  }
-  await setModalOverlay(true);
-  els.powerModal.classList.add("open");
+function openPowerModal() {
+  return openPreparedPanel(els.powerModal, els.powerPlanDocklet, async () => {
+    const [status, plans] = await Promise.allSettled([
+      invokeCmd("get_power_timer_status"),
+      invokeCmd("list_power_plans"),
+    ]);
+    return () => {
+      if (plans.status === "fulfilled" && Array.isArray(plans.value)) {
+        renderPowerPlans(plans.value);
+      }
+      if (status.status === "fulfilled" && status.value) renderPowerTimerStatus(status.value);
+      updatePowerPreview();
+    };
+  });
 }
 
 async function closePowerModal() {
@@ -2836,7 +2838,7 @@ async function openWeatherModal() {
   document.getElementById("quick-weather-unit").value = s.weatherUnit === "F" ? "F" : "C";
   document.getElementById("quick-meteum-key").value = s.meteumApiKey || "";
   renderWeatherModal();
-  await setModalOverlay(true);
+  if (!await setModalOverlay(true)) return;
   els.weatherModal.classList.add("open");
   if ((s.weatherLocation || "").trim() && Date.now() - state.weatherLastFetchedAt > 5 * 60 * 1000) {
     loadWeather(false);
@@ -2853,7 +2855,7 @@ function renderDevPortsDocklet() {
   if (!els.devPortsDocklet) return;
   const list = state.devPorts || [];
   const devOnly = list.filter((p) => p.isDev);
-  const count = devOnly.length;
+  const count = new Set(devOnly.map(p => p.pid)).size;
   els.devPortsDocklet.dataset.hasActive = String(count > 0);
 
   if (count === 0) {
@@ -2884,28 +2886,35 @@ async function refreshDevPorts(includeAll = false) {
   if (state.config?.settings?.showDevPortsDocklet === false && !details) return;
   const serial = ++portRequest;
   try {
-    const list = await invokeCmd("list_dev_ports", {includeAll, details});
+    const list = await invokeCmd("list_dev_ports", {includeAll: details || includeAll, details});
     if (serial !== portRequest || !Array.isArray(list)) return;
     state.devPorts = list;
     renderDevPortsDocklet();
     if (details) renderDevPortsModal();
   } catch (error) {
     if (details && serial === portRequest) {
+      state.devPorts = [];
+      renderDevPortsModal();
       document.getElementById("ports-message").textContent = String(error);
       els.devPortsList.replaceChildren();
     }
   }
 }
 
-async function openDevPortsModal() {
-  closeSessionsPopover();
-  state.devPortsQuery = "";
-  if (els.devPortsSearch) els.devPortsSearch.value = "";
-  await setModalOverlay(true);
-  els.devPortsModal.classList.add("open");
-  document.getElementById("ports-message").textContent = "";
-  els.devPortsList.textContent = "Consultando puertos…";
-  await refreshDevPorts(state.devPortsIncludeAll);
+function openDevPortsModal() {
+  return openPreparedPanel(els.devPortsModal, els.devPortsDocklet, async () => {
+    ++portRequest;
+    const list = await invokeCmd("list_dev_ports", {includeAll: true, details: true});
+    if (!Array.isArray(list)) throw new Error("No se pudieron consultar los puertos.");
+    return () => {
+      state.devPortsQuery = "";
+      els.devPortsSearch.value = "";
+      document.getElementById("ports-message").textContent = "";
+      state.devPorts = list;
+      renderDevPortsDocklet();
+      renderDevPortsModal();
+    };
+  });
 }
 
 async function closeDevPortsModal() {
@@ -3086,7 +3095,7 @@ async function openItemModal(existing = null) {
     loadInstalledApps(false);
   }
 
-  await setModalOverlay(true);
+  if (!await setModalOverlay(true)) return;
   els.itemModal.classList.add("open");
 }
 
@@ -3205,19 +3214,24 @@ function renderDiskSelectorChips() {
   }
 }
 
+// Solo Ajustes tiene una selección provisional. Los demás paneles conservan
+// los discos guardados, incluso si llegan métricas durante su apertura.
+function renderDiskMetrics() {
+  if (els.settingsModal.classList.contains("open")) {
+    renderSelectedDisksInDock(state.draftSelectedDisks, document.getElementById("set-disk-docklet").checked);
+  } else {
+    const settings = state.config?.settings;
+    renderSelectedDisksInDock(settings?.selectedDisks, settings?.showDiskDocklet !== false);
+  }
+}
+
 async function loadAvailableDisks() {
   try {
     const list = await invokeCmd("list_available_disks");
     if (Array.isArray(list) && list.length > 0) {
       state.availableDisks = list;
       renderDiskSelectorChips();
-      const showDisk = state.modalOpen
-        ? document.getElementById("set-disk-docklet").checked
-        : state.config?.settings?.showDiskDocklet !== false;
-      const sel = state.modalOpen
-        ? state.draftSelectedDisks
-        : state.config?.settings?.selectedDisks;
-      renderSelectedDisksInDock(sel, showDisk);
+      renderDiskMetrics();
     }
   } catch {
     // ignorar en caso transitorio
@@ -3244,84 +3258,84 @@ function updateHwBar(valEl, fillEl, pct) {
   fillEl.style.background = barColor;
 }
 
-async function pollSystemAndWindows(forceRender = false) {
-  const showPorts = state.config?.settings?.showDevPortsDocklet !== false && !els.devPortsModal.classList.contains("open");
+// Cada consulta mantiene una única petición en curso y actualiza solo su parte.
+const activePolls = new Set();
+async function pollOnce(command, args, update) {
+  if (activePolls.has(command)) return;
+  activePolls.add(command);
+  try {
+    const value = await invokeCmd(command, args);
+    if (value != null) await update(value);
+  } catch {
+    // Conservar el último resultado. El siguiente ciclo reintentará la consulta.
+  } finally {
+    activePolls.delete(command);
+  }
+}
+
+function pollSystemAndWindows(forceRender = false) {
+  const showPorts = state.config?.settings?.showDevPortsDocklet !== false && !state.modalOpen && !pendingPanel;
   const wantTray =
     state.config?.settings?.showSystemTrayBar !== false &&
     state.trayPollCounter % 2 === 0;
   state.trayPollCounter = (state.trayPollCounter + 1) % 1000;
 
-  const [winsRes, metricsRes, portsRes, trayRes] = await Promise.allSettled([
-    invokeCmd("get_running_windows"),
-    invokeCmd("get_system_metrics"),
-    showPorts
-      ? invokeCmd("list_dev_ports", { includeAll: false })
-      : Promise.resolve(null),
-    wantTray ? invokeCmd("list_system_tray_items") : Promise.resolve(null),
-  ]);
-
-  if (portsRes.status === "fulfilled" && Array.isArray(portsRes.value)) {
-    if (!els.devPortsModal.classList.contains("open")) {
-      state.devPorts = portsRes.value;
+  if (showPorts) pollOnce("list_dev_ports", {includeAll: false}, ports => {
+    if (Array.isArray(ports) && !state.modalOpen && !pendingPanel) {
+      state.devPorts = ports;
       renderDevPortsDocklet();
     }
-  }
-  if (trayRes.status === "fulfilled" && trayRes.value) {
-    state.systemTray = trayRes.value;
-    renderSystemTrayStrip(trayRes.value);
-  }
-
-  if (winsRes.status === "fulfilled" && Array.isArray(winsRes.value)) {
-    state.runningWindows = winsRes.value;
-    const nextSig = makeWindowsSignature(winsRes.value);
+  });
+  if (wantTray) pollOnce("list_system_tray_items", {}, snapshot => {
+    state.systemTray = snapshot;
+    return renderSystemTrayStrip(snapshot);
+  });
+  pollOnce("get_system_metrics", {}, renderSystemMetrics);
+  return pollOnce("get_running_windows", {}, async windows => {
+    if (!Array.isArray(windows)) return;
+    state.runningWindows = windows;
+    const nextSig = makeWindowsSignature(windows);
     const shouldRender =
       forceRender || nextSig !== state.lastWindowsSignature || state.hasMissingIcons;
-    if (shouldRender && !state.popover.open && !state.draggedItemId) {
+    if (shouldRender && !state.popover.open && !state.contextMenuOpen && !iconOrder.busy()) {
       const committed = await renderDockItems();
       // Actualizar la firma SOLO si este render se confirmó realmente en el DOM (evita iconos faltantes)
       if (committed) {
         state.lastWindowsSignature = nextSig;
       }
     }
+  });
+}
+
+function renderSystemMetrics(m) {
+  const ramPct = Number(m.memoryLoadPct) || 0;
+  updateHwBar(els.ramVal, els.ramBarFill, ramPct);
+  els.hwRam.title = `RAM: ${m.usedGb} GB / ${m.totalGb} GB (${ramPct}%)`;
+
+  const cpuPct = Number(m.cpuLoadPct) || 0;
+  updateHwBar(els.cpuVal, els.cpuBarFill, cpuPct);
+  els.hwCpu.title = `CPU: ${cpuPct}%`;
+
+  const gpuPct = typeof m.gpuLoadPct === "number" ? m.gpuLoadPct : null;
+  updateHwBar(els.gpuVal, els.gpuBarFill, gpuPct);
+  els.hwGpu.title =
+    gpuPct !== null
+      ? `GPU (${m.gpuName || "Gráfica"}): ${gpuPct}%`
+      : "GPU: midiendo o sin sensor activo";
+
+  if (Array.isArray(m.disks) && m.disks.length > 0) {
+    state.availableDisks = m.disks;
+  } else if (m.diskDrive) {
+    state.availableDisks = [
+      {
+        drive: m.diskDrive,
+        usedPct: Number(m.diskLoadPct) || 0,
+        freeGb: m.diskFreeGb || 0,
+        totalGb: m.diskTotalGb || 0,
+      },
+    ];
   }
-
-  if (metricsRes.status === "fulfilled" && metricsRes.value) {
-    const m = metricsRes.value;
-    const ramPct = Number(m.memoryLoadPct) || 0;
-    updateHwBar(els.ramVal, els.ramBarFill, ramPct);
-    els.hwRam.title = `RAM: ${m.usedGb} GB / ${m.totalGb} GB (${ramPct}%)`;
-
-    const cpuPct = Number(m.cpuLoadPct) || 0;
-    updateHwBar(els.cpuVal, els.cpuBarFill, cpuPct);
-    els.hwCpu.title = `CPU: ${cpuPct}%`;
-
-    const gpuPct = typeof m.gpuLoadPct === "number" ? m.gpuLoadPct : null;
-    updateHwBar(els.gpuVal, els.gpuBarFill, gpuPct);
-    els.hwGpu.title =
-      gpuPct !== null
-        ? `GPU (${m.gpuName || "Gráfica"}): ${gpuPct}%`
-        : "GPU: midiendo o sin sensor activo";
-
-    if (Array.isArray(m.disks) && m.disks.length > 0) {
-      state.availableDisks = m.disks;
-    } else if (m.diskDrive) {
-      state.availableDisks = [
-        {
-          drive: m.diskDrive,
-          usedPct: Number(m.diskLoadPct) || 0,
-          freeGb: m.diskFreeGb || 0,
-          totalGb: m.diskTotalGb || 0,
-        },
-      ];
-    }
-    const showDisk = state.modalOpen
-      ? document.getElementById("set-disk-docklet").checked
-      : state.config?.settings?.showDiskDocklet !== false;
-    const selDisks = state.modalOpen
-      ? state.draftSelectedDisks
-      : state.config?.settings?.selectedDisks;
-    renderSelectedDisksInDock(selDisks, showDisk);
-  }
+  renderDiskMetrics();
 }
 
 // ==================== INICIALIZACIÓN Y EVENTOS ====================
@@ -3329,23 +3343,10 @@ async function init() {
   setupSupport(showToast);
   setupPreferences(setupDiagnostics(els, showToast));
   state.config = await invokeCmd("get_app_config");
-  await loadLocalIconPack();
   applySettingsToDom(state.config.settings);
   await renderDockItems();
   renderAiDocklet();
   updateClock();
-  await pollSystemAndWindows();
-  await loadPowerPlans();
-
-  // Si GrowthDock se actualizó con nuevas reglas de iconos (ej. Dota 2 / Antigravity / siluetas mono),
-  // refrescar automáticamente en segundo plano una vez sin bloquear el arranque.
-  const activeIconTheme = normalizeIconTheme(state.config?.settings?.iconTheme || "original");
-  if (
-    state.localIconPack?.needsUpgrade &&
-    (state.localIconPack.syncedCount > 0 || activeIconTheme !== "original")
-  ) {
-    syncLocalIconPack(false, true);
-  }
 
   // Monitor de hardware (RAM/CPU/GPU/Disco): solo lectura al clic izquierdo (clic derecho -> Administrador de tareas)
   els.hwDocklet.addEventListener("contextmenu", (ev) => {
@@ -3364,9 +3365,7 @@ async function init() {
     ]);
   });
 
-  // Píldora minimalista de Plan de Energía (solo icono de batería en barra):
-  // - Clic izquierdo -> abre Energía y descanso para ver porcentaje y elegir plan
-  // - Clic derecho -> menú rápido con cada plan y su porcentaje
+  // El panel y el menú rápido comparten los colores y la selección del plan.
   els.powerPlanDocklet.addEventListener("click", () => openPowerModal());
   els.powerPlanDocklet.addEventListener("contextmenu", async (ev) => {
     ev.preventDefault();
@@ -3374,25 +3373,11 @@ async function init() {
     if (!state.powerPlans.length) {
       await loadPowerPlans();
     }
-    const menuItems = state.powerPlans.map((plan) => {
-      const info = classifyPowerPlan(plan.name);
-      return {
-        label: `${plan.active ? "● " : ""}${plan.name} (${info.pct}%)`,
-        onClick: async () => {
-          if (plan.active) return;
-          try {
-            const updated = await invokeCmd("set_power_plan", { guid: plan.guid });
-            if (Array.isArray(updated)) {
-              state.powerPlans = updated;
-              renderPowerPlans();
-            }
-            showToast(`Plan de energía: ${plan.name} (${info.pct}%)`);
-          } catch (err) {
-            showToast(String(err));
-          }
-        },
-      };
-    });
+    const menuItems = state.powerPlans.map(plan => ({
+      plan,
+      label: plan.label,
+      onClick: () => activatePowerPlan(plan),
+    }));
     if (menuItems.length > 0) menuItems.push("sep");
     menuItems.push({ label: "Abrir Energía y descanso…", onClick: openPowerModal });
     showContextMenuAt(ev.clientX, ev.clientY, menuItems);
@@ -3416,11 +3401,11 @@ async function init() {
   );
   els.tabPortsDev.addEventListener("click", async () => {
     state.devPortsIncludeAll = false;
-    await refreshDevPorts(false);
+    renderDevPortsModal();
   });
   els.tabPortsAll.addEventListener("click", async () => {
     state.devPortsIncludeAll = true;
-    await refreshDevPorts(true);
+    renderDevPortsModal();
   });
   els.devPortsSearch.addEventListener("input", (ev) => {
     state.devPortsQuery = ev.target.value;
@@ -3629,11 +3614,13 @@ async function init() {
   document.getElementById("btn-refresh-plans").addEventListener("click", loadPowerPlans);
   document.getElementById("btn-refresh-disks").addEventListener("click", loadAvailableDisks);
   // Hover persistente sobre el popover de sesiones activas
+  els.sessionsPopover.addEventListener("animationend", syncHitRect);
   els.sessionsPopover.addEventListener("pointerenter", cancelPopoverHide);
   els.sessionsPopover.addEventListener("pointerleave", () => schedulePopoverHide(180));
 
   // Puntero para magnificación parabólica
   els.dockShell.addEventListener("pointermove", (ev) => {
+    if (iconOrder.dragging()) return;
     state.pointer.active = true;
     state.pointer.x = ev.clientX;
     state.pointer.y = ev.clientY;
@@ -3732,6 +3719,7 @@ async function init() {
     showContextMenuAt(ev.clientX, ev.clientY, [
       { label: "Abrir Monitor de Uso IA", onClick: () => invokeCmd("toggle_ai_monitor") },
       { label: "Energía y descanso automático…", onClick: openPowerModal },
+      ...iconOrder.actions(),
       { label: "Agregar acceso directo…", onClick: () => openItemModal(null) },
       { label: "Examinar y agregar carpeta…", onClick: quickBrowseAndPinFolder },
       {
@@ -3797,11 +3785,12 @@ async function init() {
     const cur = state.config.settings?.aiDockletStyle || "compact-stack";
     const isCompact = cur === "compact-stack";
     showContextMenuAt(ev.clientX, ev.clientY, [
+      { label: "Elegir medidores…", onClick: async () => { await openSettingsModal(); document.getElementById("tab-ai").click(); } },
       { label: "Abrir Monitor IA completo", onClick: () => invokeCmd("toggle_ai_monitor") },
       {
         label: isCompact
-          ? "Cambiar a Estilo 1 (Tarjetas en 3 columnas)"
-          : "Cambiar a Estilo 2 (Compacto 1 col × 3 filas)",
+          ? "Cambiar a tarjetas"
+          : "Cambiar a vista compacta",
         onClick: async () => {
           const nextStyle = isCompact ? "cards" : "compact-stack";
           const nextSettings = { ...state.config.settings, aiDockletStyle: nextStyle };
@@ -3809,8 +3798,8 @@ async function init() {
           renderAiDocklet();
           showToast(
             nextStyle === "compact-stack"
-              ? "Docklet IA: Estilo 2 compacto (1 col × 3 filas)"
-              : "Docklet IA: Estilo 1 tarjetas (3 columnas)"
+              ? "Vista compacta de IA"
+              : "Vista de IA en tarjetas"
           );
         },
       },
@@ -3872,7 +3861,7 @@ async function init() {
 
   // Modal de Energía y Descanso Automático
   document.getElementById("close-power-modal").addEventListener("click", closePowerModal);
-  document.getElementById("cancel-power-modal").addEventListener("click", closePowerModal);
+  els.powerMinutes.addEventListener("input", updatePowerPreview);
 
   document.querySelectorAll("[data-power-now]").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -3891,9 +3880,8 @@ async function init() {
 
   document.querySelectorAll("[data-preset-min]").forEach((chip) => {
     chip.addEventListener("click", () => {
-      document.querySelectorAll("[data-preset-min]").forEach((c) => c.classList.remove("active"));
-      chip.classList.add("active");
-      document.getElementById("pwr-minutes").value = chip.dataset.presetMin;
+      els.powerMinutes.value = chip.dataset.presetMin;
+      updatePowerPreview();
     });
   });
 
@@ -3906,7 +3894,7 @@ async function init() {
   els.powerTimerForm.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const action = document.getElementById("pwr-action").value;
-    const durationMinutes = Number(document.getElementById("pwr-minutes").value) || 30;
+    const durationMinutes = els.powerMinutes.valueAsNumber;
     const repeat = document.getElementById("pwr-repeat").checked;
     try {
       const status = await invokeCmd("schedule_power_timer", {
@@ -3937,7 +3925,6 @@ async function init() {
   // Controles de modales
   document.getElementById("close-settings").addEventListener("click", () => closeSettingsModal(false));
   document.getElementById("cancel-settings").addEventListener("click", () => closeSettingsModal(false));
-  document.getElementById("btn-quit-app").addEventListener("click", () => invokeCmd("quit_app"));
 
   document.getElementById("set-icon-size").addEventListener("input", (ev) => {
     const px = Number(ev.target.value) || 50;
@@ -3986,6 +3973,7 @@ async function init() {
   });
   document.addEventListener("keydown", (ev) => {
     if (ev.key !== "Escape" || document.getElementById("stop-confirm").open) return;
+    if (pendingPanel) return cancelPendingPanel();
     if (state.contextMenuOpen) closeContextMenu();
     else if (state.popover.open) closeSessionsPopover();
     else if (els.settingsModal.classList.contains("open")) closeSettingsModal(false);
@@ -3995,6 +3983,7 @@ async function init() {
     else if (els.devPortsModal.classList.contains("open")) closeDevPortsModal();
   });
   window.addEventListener("blur", () => {
+    cancelPendingPanel();
     state.pointer.active = false;
     if (state.contextMenuOpen) closeContextMenu();
   });
@@ -4076,10 +4065,12 @@ async function init() {
       alwaysOnTop: document.getElementById("set-always-on-top").checked,
       hideWindowsTaskbar: document.getElementById("set-hide-taskbar").checked,
       autoHide: document.getElementById("set-autohide").checked,
+      outsideClickMode: document.getElementById("settings-form").elements.namedItem("outsideClickMode").value,
       autoHideDelayMs: Math.round(
         (Number(document.getElementById("set-autohide-delay").value) || 1.2) * 1000
       ),
       showReflections: document.getElementById("set-reflections").checked,
+      iconsLocked: document.getElementById("set-icons-locked").checked,
       showRunningApps: document.getElementById("set-running").checked,
       mergePinnedRunning: document.getElementById("set-merge-pinned-running")?.checked !== false,
       showAiDocklet: document.getElementById("set-ai-docklet").checked,
@@ -4104,7 +4095,7 @@ async function init() {
       return;
     }
     try {
-      state.config = await invokeCmd("save_settings", { settings: nextSettings });
+      state.config = await invokeCmd("save_settings", { settings: nextSettings, aiProviders: selectedMeters() });
     } catch (error) {
       showSettingsError(error);
       return;
@@ -4172,13 +4163,19 @@ async function init() {
   });
 
   // Eventos desde el backend Rust (Tauri)
-  await listenEvent("dock-pointer-left", () => {
+  listenEvent("dock-pointer-left", () => {
     state.pointer.active = false;
   });
 
-  await listenEvent("dock-reveal-changed", (revealed) => {
+  await listenEvent("dock-reveal-changed", ({revealed, quick}) => {
+    document.body.toggleAttribute("data-quick-hide", !revealed && quick);
+    if (document.body.dataset.revealed === String(Boolean(revealed))) {
+      if (revealed) syncHitRect();
+      return;
+    }
     document.body.dataset.revealed = String(Boolean(revealed));
     if (!revealed) {
+      iconOrder.cancel();
       state.pointer.active = false;
       closeSessionsPopover();
       if (state.contextMenuOpen) closeContextMenu();
@@ -4196,14 +4193,12 @@ async function init() {
         loadWeather(false);
       }
       pollSystemAndWindows(true);
-      setTimeout(() => {
-        computeAdaptiveSizes();
-        syncHitRect();
-      }, 280);
+      computeAdaptiveSizes();
+      syncHitRect();
     }
   });
 
-  await listenEvent("config-updated", async (cfg) => {
+  listenEvent("config-updated", async (cfg) => {
     if (!cfg) return;
     state.config = cfg;
     applySettingsToDom(cfg.settings);
@@ -4211,7 +4206,7 @@ async function init() {
     renderAiDocklet();
   });
 
-  await listenEvent("subscriptions-updated", (subs) => {
+  listenEvent("subscriptions-updated", (subs) => {
     if (!state.config || !Array.isArray(subs)) return;
     state.config.subscriptions = subs;
     if (document.body.dataset.revealed !== "false" || state.modalOpen) {
@@ -4219,31 +4214,56 @@ async function init() {
     }
   });
 
-  await listenEvent("dock-files-dropped", async (paths) => {
+  listenEvent("dock-files-dropped", async (paths) => {
     if (!Array.isArray(paths) || paths.length === 0) return;
     state.config = await invokeCmd("add_dropped_paths", { paths });
     await renderDockItems();
     showToast(`Agregado${paths.length > 1 ? "s" : ""} ${paths.length} elemento(s) al Dock`);
   });
 
-  await listenEvent("power-timer-updated", (status) => {
+  listenEvent("power-timer-updated", (status) => {
     renderPowerTimerStatus(status);
   });
 
-  await listenEvent("power-break-triggered", (message) => {
+  listenEvent("power-break-triggered", (message) => {
     showToast(typeof message === "string" ? message : "¡Tiempo de descanso!");
   });
 
-  const initialPower = await invokeCmd("get_power_timer_status");
-  if (initialPower) renderPowerTimerStatus(initialPower);
+  // El resto de servicios puede tardar. El menú y la salida ya están disponibles.
+  window.dispatchEvent(new Event("dock-started"));
+  syncHitRect();
+  invokeCmd("dock_ready").catch(() => showToast("No se pudo activar la ocultación automática."));
+  loadIconOrder();
+  loadLocalIconPack().then(async () => {
+    if (state.localIconPack) await renderDockItems();
+    // Si GrowthDock se actualizó con nuevas reglas de iconos (ej. Dota 2 / Antigravity / siluetas mono),
+    // refrescar automáticamente en segundo plano una vez sin bloquear el arranque.
+    const activeIconTheme = normalizeIconTheme(state.config?.settings?.iconTheme || "original");
+    if (
+      state.localIconPack?.needsUpgrade &&
+      (state.localIconPack.syncedCount > 0 || activeIconTheme !== "original")
+    ) {
+      syncLocalIconPack(false, true);
+    }
+  });
+  pollSystemAndWindows();
+  loadPowerPlans();
+  invokeCmd("get_power_timer_status").then(timer => {
+    if (timer) renderPowerTimerStatus(timer);
+  }).catch(() => {});
   renderWeatherDocklet();
   loadWeather(false);
-  refreshDevPorts(false);
-  refreshSystemTray();
 
-  const ro = new ResizeObserver(() => syncHitRect());
+  const ro = new ResizeObserver(() => {
+    if (state.popover.open && !els.sessionsPopover.matches(":hover")) {
+      positionSessionsPopover(state.popover.anchorEl);
+    }
+    syncHitRect();
+  });
   ro.observe(els.dockShell);
   window.addEventListener("resize", () => {
+    if (overlayChanging) return;
+    if (state.popover.open) positionSessionsPopover(state.popover.anchorEl);
     computeAdaptiveSizes();
     syncHitRect();
   });
@@ -4254,6 +4274,7 @@ async function init() {
       return;
     }
     updateClock();
+    if (els.powerModal.classList.contains("open")) updatePowerDue();
     renderAiDocklet();
     if (state.powerTimer?.active) {
       renderPowerTimerStatus(state.powerTimer);
@@ -4278,4 +4299,7 @@ async function init() {
   requestAnimationFrame(animateMagnification);
 }
 
-init();
+init().catch(() => {
+  window.dispatchEvent(new Event("dock-start-failed"));
+  invokeCmd("report_ui_error", {line: 0, promise: true}).catch(() => {});
+});

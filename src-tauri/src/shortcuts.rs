@@ -13,6 +13,48 @@ pub fn take_request() -> bool {
     REVEAL.swap(false, Ordering::AcqRel)
 }
 
+// Evento de reinicio automático compartido por las instancias de la misma sesión.
+// El proceso lo mantiene abierto durante toda su vida, al igual que el mutex.
+#[cfg(windows)]
+pub fn instance_event() -> windows_sys::Win32::Foundation::HANDLE {
+    static EVENT: std::sync::OnceLock<isize> = std::sync::OnceLock::new();
+    *EVENT.get_or_init(|| {
+        let name: Vec<_> = "Local\\GrowthDock_Reveal_v1\0".encode_utf16().collect();
+        unsafe {
+            windows_sys::Win32::System::Threading::CreateEventW(
+                std::ptr::null(),
+                0,
+                0,
+                name.as_ptr(),
+            ) as isize
+        }
+    }) as windows_sys::Win32::Foundation::HANDLE
+}
+
+pub fn wait_for_sample(clicks: &crate::mouse::ClickInput) -> bool {
+    const INTERVAL_MS: u32 = 24;
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
+        use windows_sys::Win32::System::Threading::WaitForMultipleObjects;
+        let event = instance_event();
+        if !event.is_null() {
+            // Un cambio del botón principal despierta el bucle de inmediato.
+            // Solo el primer evento es una petición explícita de mostrar el dock.
+            let handles = [event, clicks.event_handle().unwrap_or(std::ptr::null_mut())];
+            let count = if handles[1].is_null() { 1 } else { 2 };
+            match unsafe { WaitForMultipleObjects(count, handles.as_ptr(), 0, INTERVAL_MS) } {
+                WAIT_OBJECT_0 => return true,
+                WAIT_TIMEOUT => return false,
+                n if n == WAIT_OBJECT_0 + 1 => return false,
+                _ => {}
+            }
+        }
+    }
+    std::thread::sleep(std::time::Duration::from_millis(INTERVAL_MS.into()));
+    false
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum MouseTrigger {

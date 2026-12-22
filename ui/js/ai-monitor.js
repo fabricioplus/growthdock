@@ -5,7 +5,9 @@ import {
   formatCountdown,
   invokeCmd,
   listenEvent,
+  isTauriEnv,
 } from "./bridge.js";
+import { activeMeters, meterName, meterReading } from "./ai-meters.js";
 import { getProviderSvg } from "./icons-svg.js";
 
 const state = {
@@ -69,7 +71,9 @@ function getStatusColor(pct, threshold, accent) {
 
 function pickPrimaryDisplay(sub) {
   const p = sub.primaryWindow;
-  const s = sub.secondaryWindow;
+  const reading = meterReading(sub);
+  const s = reading.secondaryValid ? sub.secondaryWindow : null;
+  if (!reading.primaryValid && s) return {main: s, mainSlot: "secondary", subWin: null};
   if (!s) return { main: p, mainSlot: "primary", subWin: null, subSlot: null };
   const pPct = calcPct(p);
   const sPct = calcPct(s);
@@ -81,15 +85,15 @@ function pickPrimaryDisplay(sub) {
 }
 
 function renderTelemetryHeader() {
-  const tracked = state.subscriptions.filter((sub) => sub.autoTrackLocal !== false &&
-    state.telemetryByProvider.get(sub.provider)?.detected).length;
-  els.sumCount.textContent = `${tracked} / ${state.subscriptions.length}`;
+  const items = activeMeters(state.subscriptions);
+  const tracked = items.filter(s => meterReading(s).available).length;
+  els.sumCount.textContent = `${tracked} / ${items.length}`;
 }
 
 function updateSummaryStrip() {
   let soonest = null;
-  for (const sub of state.subscriptions) {
-    if (sub.autoTrackLocal === false) continue;
+  for (const sub of activeMeters(state.subscriptions)) {
+    if (sub.autoTrackLocal === false || !meterReading(sub).available) continue;
     for (const win of [sub.primaryWindow, sub.secondaryWindow]) {
       const ms = Date.parse(win?.nextResetAt);
       if (Number.isFinite(ms) && ms > Date.now() && (!soonest || ms < soonest.ms)) {
@@ -105,12 +109,19 @@ function updateSummaryStrip() {
 function renderCards() {
   renderTelemetryHeader();
   els.aiGrid.innerHTML = "";
+  if (!activeMeters(state.subscriptions).length) {
+    const hint = document.createElement("p");
+    hint.className = "no-meters";
+    hint.textContent = "Selecciona tus servicios en Ajustes → Medidores IA.";
+    els.aiGrid.append(hint);
+  }
 
-  for (const sub of state.subscriptions) {
+  for (const sub of activeMeters(state.subscriptions)) {
     const picked = pickPrimaryDisplay(sub);
     const mainWin = picked.main;
     const subWin = picked.subWin;
-    const mainPct = calcPct(mainWin);
+    const reading = meterReading(sub);
+    const mainPct = reading.available && !reading.count ? calcPct(mainWin) : 0;
     const threshold = sub.alertThresholdPct || 80;
     const ringColor = getStatusColor(mainPct, threshold, sub.accentColor);
     const displayedPct = state.remaining ? 100 - mainPct : mainPct;
@@ -127,28 +138,34 @@ function renderCards() {
     const modelChip = telemetry?.modelLatest
       ? `<span class="ai-model-chip">${escapeHtml(telemetry.modelLatest)}</span>`
       : "";
-    const isConnected = sub.autoTrackLocal !== false && Boolean(telemetry?.detected);
-    const statusClass = isConnected ? "sync-badge mode-exact" : "sync-badge";
-    const statusLabel = sub.autoTrackLocal === false
-      ? "En pausa"
-      : !isConnected
-      ? "Sin sesión"
-      : telemetry.syncMode === "exact-server" || telemetry.syncMode === "cli-hook"
-      ? "Conectado"
-      : sub.primaryWindow.used > 0 || (sub.secondaryWindow && sub.secondaryWindow.used > 0)
-      ? "Conectado"
-      : "Activo";
+    const statusClass = reading.available && !reading.paused ? "sync-badge mode-exact" : "sync-badge";
+    const statusLabel = reading.label;
 
     const header = document.createElement("div");
     header.className = "ai-card-header";
     header.innerHTML = `
       <div class="ai-identity">
         <div class="ai-logo">${getProviderSvg(sub.provider)}</div>
-        <h3 class="ai-name">${escapeHtml(sub.name)}</h3>
+        <h3 class="ai-name">${escapeHtml(meterName(sub))}</h3>
         <span class="${statusClass}"><span class="sync-dot"></span>${statusLabel}</span>
       </div>
       <div class="ai-plan"><span>${escapeHtml(sub.planName || "Suscripción activa")}</span>${modelChip}</div>
     `;
+
+    if (!reading.available || reading.count) {
+      const summary = document.createElement("div");
+      summary.className = "meter-placeholder";
+      const value = document.createElement("strong");
+      value.textContent = reading.count && reading.available ? String(mainWin.used) : "—";
+      const hint = document.createElement("span");
+      hint.textContent = !reading.available
+        ? reading.label === "Vencida" ? "Registra una lectura nueva" : "Esperando la primera lectura"
+        : "solicitudes registradas en las últimas 24 h";
+      summary.append(value, hint);
+      card.append(header, summary, buildTrackingControls(sub, telemetry));
+      els.aiGrid.appendChild(card);
+      continue;
+    }
 
     // Medidor principal automático (se adapta a 5h / 24h / 7d según el plan real)
     const complement = 100 - displayedPct;
@@ -184,6 +201,7 @@ function renderCards() {
       </div>
     `;
 
+    if (!mainWin.nextResetAt) primary.querySelector(".countdown-box").textContent = "Sin hora de reinicio";
     card.append(header, primary);
 
     // Segunda ventana (solo aparece si el plan realmente tiene 2 ventanas)
@@ -206,16 +224,55 @@ function renderCards() {
           <span>${formatLocalEta(subWin.nextResetAt)}</span>
         </div>
       `;
+      if (!subWin.nextResetAt) sec.querySelector(".secondary-bottom").textContent = "Sin hora de reinicio";
       card.appendChild(sec);
     }
 
-    if (["codex", "claude-code", "gemini"].includes(sub.provider)) {
-      card.appendChild(buildTrackingControls(sub, telemetry));
-    }
+    card.appendChild(buildTrackingControls(sub, telemetry));
     els.aiGrid.appendChild(card);
   }
 
   updateSummaryStrip();
+}
+
+function openReading(sub) {
+  const dialog = document.getElementById("google-reading");
+  const form = document.getElementById("reading-form");
+  const error = document.getElementById("reading-error");
+  form.reset();
+  error.textContent = "";
+  document.getElementById("reading-title").textContent = "Registrar " + meterName(sub);
+  document.getElementById("reading-help").textContent = sub.provider === "gemini-chat"
+    ? "En Gemini abre Configuración → Límites de uso. Copia uno o ambos porcentajes. Se guardarán como lectura manual."
+    : "Copia los porcentajes del grupo Gemini en Antigravity. La siguiente lectura oficial más reciente sustituirá estos datos.";
+  document.getElementById("reading-cancel").onclick = () => dialog.close();
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const entries = [];
+    const left = document.getElementById("reading-direction").value === "left";
+    for (const hours of [5, 168]) {
+      const raw = document.getElementById("reading-" + hours).value.trim();
+      const reset = document.getElementById("reset-" + hours).value;
+      if (!raw && !reset) continue;
+      const match = /^(\d{1,3}(?:[.,]\d+)?)\s*%?$/.exec(raw);
+      const pct = match && Number(match[1].replace(",", "."));
+      if (pct === null || pct > 100) {
+        error.textContent = "Introduce un porcentaje de 0 a 100 para cada periodo elegido.";
+        return;
+      }
+      if (reset && !(Date.parse(reset) > Date.now())) {
+        error.textContent = "El reinicio debe estar en el futuro.";
+        return;
+      }
+      entries.push({hours, used: left ? 100 - pct : pct, reset: reset ? new Date(reset).toISOString() : null});
+    }
+    if (!entries.length) {
+      error.textContent = "Introduce al menos un porcentaje.";
+      return;
+    }
+    if (await syncAllNow("record_google_quota", {provider: sub.provider, entries})) dialog.close();
+  };
+  dialog.showModal();
 }
 
 function buildTrackingControls(sub, telemetry) {
@@ -225,48 +282,65 @@ function buildTrackingControls(sub, telemetry) {
   row.className = "local-telemetry-row";
   const enabled = sub.autoTrackLocal !== false;
   const status = document.createElement("span");
-  status.textContent = !enabled
-    ? "Seguimiento en pausa"
-    : telemetry?.detected
-    ? formatRelativeAgo(telemetry.lastActivityAt)
-    : "Sin datos locales";
-  const toggle = document.createElement("button");
-  toggle.disabled = els.btnSyncLocal.disabled;
-  toggle.type = "button";
-  toggle.className = "btn-auto-toggle";
-  toggle.textContent = enabled ? "Pausar" : "Reanudar";
-  toggle.title = "Controla la lectura local. Las integraciones instaladas se administran por separado.";
-  toggle.addEventListener("click", () => syncAllNow("toggle_ai_auto_sync", {
-    subscriptionId: sub.id,
-    enabled: !enabled,
-  }));
-  row.append(status, toggle);
+  status.textContent = !enabled ? "Seguimiento en pausa"
+    : sub.measuredAt ? formatRelativeAgo(sub.measuredAt)
+    : meterReading(sub).available ? "Última lectura guardada" : "Sin lectura";
+  row.append(status);
   footer.appendChild(row);
-
-  const claude = sub.provider === "claude-code";
-  if (!enabled || !telemetry?.detected || (!claude && sub.provider !== "gemini")) return footer;
-  const installed = telemetry.bridgeInstalled;
-  if (!installed && !claude && telemetry.syncMode === "exact-server") return footer;
+  function action(parent, label, onClick) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.className = parent === row ? "btn-auto-toggle" : "btn btn-xs btn-bridge-connect";
+    button.disabled = els.btnSyncLocal.disabled;
+    button.addEventListener("click", onClick);
+    parent.appendChild(button);
+  }
+  const provider = sub.provider;
+  if (provider !== "gemini-chat") {
+    action(row, enabled ? "Pausar" : "Reanudar", () => syncAllNow("toggle_ai_auto_sync", {
+      subscriptionId: sub.id, enabled: !enabled,
+    }));
+  }
+  if (!enabled) return footer;
   const hint = document.createElement("span");
   hint.className = "local-telemetry-hint";
-  hint.textContent = claude
-    ? installed ? "Integración statusLine activa" : "Lee las cuotas mediante statusLine de Claude Code."
-    : installed ? "Integración AfterModel activa" : "Cuenta las solicitudes mediante AfterModel de Gemini CLI.";
-  const button = document.createElement("button");
-  button.type = "button";
-  button.disabled = els.btnSyncLocal.disabled;
-  button.className = installed ? "btn btn-xs btn-bridge-disconnect" : "btn btn-xs btn-bridge-connect";
-  button.textContent = installed ? "Quitar integración" : "Activar integración";
-  button.addEventListener("click", () => {
-    const provider = claude ? "claude" : "gemini";
-    const change = claude
-      ? installed ? "Se restaurará el statusLine anterior si existe." : "Se guardará el statusLine actual y se activará el de GrowthDock."
-      : installed ? "Se quitará el comando AfterModel de GrowthDock." : "Se añadirá un comando AfterModel de PowerShell que registra la hora y el modelo.";
-    if (window.confirm(change + "\n\n¿Modificar ~/." + provider + "/settings.json?")) {
-      syncAllNow((installed ? "uninstall_" : "install_") + provider + "_bridge");
+  footer.appendChild(hint);
+  if (provider === "gemini-chat") {
+    hint.textContent = "Consulta Configuración → Límites de uso en Gemini y registra el porcentaje que ves.";
+    action(footer, "Abrir Gemini", () => {
+      const target = "https://gemini.google.com/app";
+      if (!isTauriEnv()) return window.open(target, "_blank", "noopener,noreferrer");
+      invokeCmd("launch_dock_item", {target, args:null}).catch(e => window.alert(String(e)));
+    });
+    action(footer, "Registrar cuota", () => openReading(sub));
+    return footer;
+  }
+  const installed = Boolean(telemetry?.bridgeInstalled);
+  const spec = {
+    "claude-code": ["Claude Code", "~/.claude/settings.json", "statusLine", "Muestra el uso en Claude Code y lo comunica al dock."],
+    codex: ["Codex", "~/.codex/config.toml o la ruta definida en CODEX_HOME", "la barra de Codex", "El dock lee la sesión. La barra de Codex indica lo disponible en 5 h y 7 días."],
+    antigravity: ["Antigravity", "~/.gemini/antigravity-cli/settings.json", "statusLine", "Cuota de los modelos Gemini. Sin integración, Actualizar intenta consultar agy."],
+    gemini: ["Gemini CLI", "~/.gemini/settings.json", "AfterModel", "Registra hora y modelo. Cada llamada se cuenta por separado."],
+  }[provider];
+  if (!spec) return footer;
+  const [name, path, feature, description] = spec;
+  hint.textContent = provider === "antigravity" && installed
+    ? "statusLine activo. La terminal comparte las cuotas de Gemini con el dock."
+    : (installed ? (provider === "codex" ? "Barra activa. " : feature + " activo. ") : "") + description;
+  action(footer, provider === "codex" ? (installed ? "Quitar de la terminal" : "Mostrar en la terminal")
+    : installed ? "Quitar integración" : "Conectar " + name, () => {
+    const message = provider === "codex"
+      ? installed ? "Se quitarán solo los campos añadidos por GrowthDock." : "Se añadirán las cuotas de 5 horas y 7 días. Conserva tus otros campos. Vuelve a abrir Codex para verlas."
+      : installed ? "Se quitará la integración de GrowthDock." : "Se activará " + feature + " de GrowthDock. Vuelve a abrir " + name + " para aplicarlo.";
+    if (!window.confirm(message + "\n\n¿Modificar " + path + "?")) return;
+    if (provider === "codex" || provider === "antigravity") {
+      syncAllNow("configure_ai_integration", {provider, enabled: !installed});
+    } else {
+      syncAllNow((installed ? "uninstall_" : "install_") + (provider === "claude-code" ? "claude" : "gemini") + "_bridge");
     }
   });
-  footer.append(hint, button);
+  if (provider === "antigravity") action(footer, "Registrar sin CLI", () => openReading(sub));
   return footer;
 }
 
@@ -278,7 +352,7 @@ function applyTelemetryList(list) {
   }
 }
 
-async function syncAllNow(command = "sync_ai_now", args = {}) {
+async function syncAllNow(command = "sync_ai_now", args = {manual: false}) {
   if (els.btnSyncLocal.disabled) return;
   els.btnSyncLocal.disabled = true;
   els.aiGrid.querySelectorAll(".local-telemetry-box button").forEach((btn) => { btn.disabled = true; });
@@ -294,6 +368,7 @@ async function syncAllNow(command = "sync_ai_now", args = {}) {
       applyTelemetryList(list);
       renderCards();
     }
+    return true;
   } catch (error) {
     window.alert("No se pudo completar la sincronización.\n" + String(error));
   } finally {
@@ -307,13 +382,21 @@ async function tickCountdowns() {
   let anyExpired = false;
   const now = Date.now();
 
-  for (const sub of state.subscriptions) {
+  for (const sub of activeMeters(state.subscriptions)) {
     const pEl = document.querySelector(`[data-countdown="${CSS.escape(sub.id)}:primary"]`);
+    if (pEl && sub.primaryWindow.autoReset === false && Date.parse(sub.primaryWindow.nextResetAt) <= now) {
+      renderCards();
+      return;
+    }
     if (pEl) pEl.textContent = formatCountdown(sub.primaryWindow.nextResetAt);
     if (sub.primaryWindow.autoReset !== false && Date.parse(sub.primaryWindow.nextResetAt) <= now) anyExpired = true;
 
     if (sub.secondaryWindow) {
       const sEl = document.querySelector(`[data-countdown="${CSS.escape(sub.id)}:secondary"]`);
+      if (sEl && sub.secondaryWindow.autoReset === false && Date.parse(sub.secondaryWindow.nextResetAt) <= now) {
+        renderCards();
+        return;
+      }
       if (sEl) sEl.textContent = formatCountdown(sub.secondaryWindow.nextResetAt);
       if (sub.secondaryWindow.autoReset !== false && Date.parse(sub.secondaryWindow.nextResetAt) <= now) anyExpired = true;
     }
@@ -371,7 +454,7 @@ async function init() {
       renderCards();
     });
   }
-  els.btnSyncLocal.addEventListener("click", () => syncAllNow());
+  els.btnSyncLocal.addEventListener("click", () => syncAllNow("sync_ai_now", {manual: true}));
 
   els.btnPin.addEventListener("click", async () => {
     state.pinned = !state.pinned;

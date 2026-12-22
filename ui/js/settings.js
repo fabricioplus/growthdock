@@ -6,6 +6,18 @@ const key = document.getElementById("set-hotkey-key");
 const mouse = document.getElementById("set-dock-mouse");
 const modifiers = [...document.querySelectorAll(".shortcut-modifiers input")];
 const preview = document.getElementById("shortcut-preview");
+const clickModes = document.getElementById("settings-form").elements.namedItem("outsideClickMode");
+const autoHide = document.getElementById("set-autohide");
+const clickHelp = {
+  classic: "Los clics no ocultan el dock. Puedes activar el temporizador al alejar el cursor.",
+  smart: "Se oculta con dos clics en un máximo de 1 segundo. Vuelve al borde para mostrarlo.",
+  immediate: "Se oculta con un solo clic. Vuelve al borde para mostrarlo.",
+};
+
+function updateVisibilityHelp() {
+  document.getElementById("outside-click-help").textContent = clickHelp[clickModes.value];
+  document.getElementById("set-autohide-delay").disabled = !autoHide.checked;
+}
 
 function showPanel(tab) {
   cancelMouseCapture();
@@ -41,6 +53,8 @@ export function showSettingsError(message) {
 }
 
 export function openPreferences(settings) {
+  clickModes.value = settings.outsideClickMode || "smart";
+  updateVisibilityHelp();
   const tokens = (settings.dockShortcut || "").split("+");
   key.value = tokens.pop();
   for (const mod of modifiers) mod.checked = tokens.includes(mod.value);
@@ -50,6 +64,7 @@ export function openPreferences(settings) {
 }
 
 export function setupPreferences(loadDiagnostics) {
+  for (const el of [autoHide, ...clickModes]) el.addEventListener("change", updateVisibilityHelp);
   for (const [i, tab] of tabs.entries()) {
     tab.addEventListener("click", () => {
       showPanel(tab);

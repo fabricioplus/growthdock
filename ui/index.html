@@ -7,13 +7,15 @@
     <link rel="stylesheet" href="css/theme.css" />
     <link rel="stylesheet" href="css/dock.css" />
     <link rel="stylesheet" href="css/settings.css" />
-    <link
-      rel="stylesheet"
-      href="https://cdn.jsdelivr.net/npm/@hackernoon/pixel-icon-library/fonts/iconfont.css"
-    />
+    <link rel="stylesheet" href="css/power.css" />
   </head>
-  <body data-theme="obsidian-glass" data-position="bottom" data-reflections="true" data-revealed="true" data-running-badge="true">
+  <body data-starting data-theme="obsidian-glass" data-position="bottom" data-reflections="true" data-revealed="true" data-running-badge="true">
     <main class="dock-stage">
+      <div id="startup-help" role="alert" hidden>
+        <span>GrowthDock sigue iniciándose…</span>
+        <button type="button" class="btn" id="startup-retry">Reintentar</button>
+        <button type="button" class="btn" id="startup-exit">Salir</button>
+      </div>
       <div id="dock-shell" class="dock-shell" role="toolbar" aria-label="GrowthDock">
         <div id="dock-main-row" class="dock-main-row">
         <!-- Apps fijadas + separadores -->
@@ -30,7 +32,7 @@
           class="ai-docklet dock-indicator"
           role="button"
           tabindex="0"
-          title="Abrir Monitor de Uso y Restablecimiento de IA (Codex, Claude Code, Gemini)"
+          title="Abrir el monitor de IA"
         ></div>
 
         <!-- Docklets de sistema y acciones rápidas -->
@@ -296,6 +298,7 @@
     </main>
 
     <!-- Popover flotante de sesiones activas (Modo apilado) -->
+    <div id="icon-order-status" role="status" class="icon-order-status"></div>
     <div id="sessions-popover" class="sessions-popover" role="dialog" aria-label="Sesiones activas"></div>
 
     <!-- Menú contextual (clic derecho en iconos o barra) -->
@@ -307,9 +310,19 @@
         <div class="modal-header">
           <h2 class="modal-title">Ajustes de GrowthDock <span id="dock-version"></span></h2>
           <nav class="project-links" aria-label="Proyecto">
-            <button type="button" data-project-link="author" title="Fabricio Sánchez en GitHub">@fabricioplus</button>
-            <button type="button" data-project-link="source" title="Código de GrowthDock en GitHub">GitHub ↗</button>
-            <button type="button" data-project-link="kofi" class="support"><span aria-hidden="true">♡</span> Apoyar en Ko-fi</button>
+            <button type="button" data-project-link="source" title="GrowthDock en GitHub" aria-label="Ver el repositorio de GrowthDock en GitHub">
+              <!-- GitHub · Simple Icons (CC0) https://github.com/simple-icons/simple-icons/blob/develop/icons/github.svg -->
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path id="project-github-mark" d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>
+              GrowthDock
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.9-6.2-3.3-6.2 3.3 1.2-6.9-5-4.9 6.9-1Z"/></svg>
+            </button>
+            <button type="button" data-project-link="author" title="Fabricio Sánchez · @fabricioplus" aria-label="F+ · Perfil de @fabricioplus en GitHub">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><use href="#project-github-mark"/></svg>
+              F+
+            </button>
+            <button type="button" data-project-link="kofi" aria-label="Apoya el proyecto en Ko-fi" data-tooltip="apoya el proyecto">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h14v7a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5zm14 1h2a3 3 0 0 1 0 6h-2M6 2v3m4-3v3m4-3v3"/></svg>
+            </button>
           </nav>
           <button class="btn btn-xs" id="close-settings">Cerrar</button>
         </div>
@@ -327,6 +340,9 @@
             </button>
             <button type="button" id="tab-widgets" role="tab" aria-selected="false" tabindex="-1" aria-controls="panel-widgets">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Indicadores
+            </button>
+            <button type="button" id="tab-ai" role="tab" aria-selected="false" tabindex="-1" aria-controls="panel-ai">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M10 4l2.4 6.6L19 13l-6.6 2.4L10 22l-2.4-6.6L1 13l6.6-2.4zM19 1v8m-4-4h8"/></svg>Medidores IA
             </button>
             <button type="button" id="tab-diagnostics" role="tab" aria-selected="false" tabindex="-1" aria-controls="panel-diagnostics">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 5h16v14H4zM8 9l3 3-3 3M13 15h3"/></svg>Diagnóstico
@@ -454,8 +470,26 @@
             </section>
             <section id="panel-behavior" role="tabpanel" aria-labelledby="tab-behavior" hidden>
               <h3>Ventanas y visibilidad</h3>
-              <p class="settings-note">Decide cómo agrupar las sesiones y cuándo aparece el dock.</p>
               <div class="settings-grid">
+                <div class="outside-click-setting full">
+                  <div class="outside-click-row">
+                    <strong id="outside-click-title">Al hacer clic fuera del dock</strong>
+                    <div class="outside-click-modes" role="radiogroup" aria-labelledby="outside-click-title" aria-describedby="outside-click-help">
+                      <label><input type="radio" name="outsideClickMode" value="classic" />Clásica</label>
+                      <label><input type="radio" name="outsideClickMode" value="smart" checked />Inteligente</label>
+                      <label><input type="radio" name="outsideClickMode" value="immediate" />Inmediata</label>
+                    </div>
+                  </div>
+                  <p id="outside-click-help" class="settings-note" aria-live="polite"></p>
+                </div>
+                <label class="toggle-row">
+                  <span>Ocultar al alejar el cursor</span>
+                  <input id="set-autohide" type="checkbox" />
+                </label>
+                <div class="field">
+                  <label for="set-autohide-delay">Espera antes de ocultar (<span id="lbl-autohide-delay">1.2</span> s)</label>
+                  <input id="set-autohide-delay" type="range" min="0.3" max="8.0" step="0.1" value="1.2" />
+                </div>
                 <div class="field">
                   <label for="set-window-grouping">Agrupar ventanas</label>
                   <select id="set-window-grouping">
@@ -463,17 +497,15 @@
                     <option value="separate">Un icono por cada ventana abierta</option>
                   </select>
                 </div>
-                <div class="field">
-                  <label for="set-autohide-delay">Espera antes de ocultar (<span id="lbl-autohide-delay">1.2</span>s)</label>
-                  <input id="set-autohide-delay" type="range" min="0.3" max="8.0" step="0.1" value="1.2" />
-                </div>
-                <label class="toggle-row">
-                  <span>Ocultar el dock automáticamente</span>
-                  <input id="set-autohide" type="checkbox" />
-                </label>
                 <label class="toggle-row">
                   <span>Siempre por encima de otras ventanas</span>
                   <input id="set-always-on-top" type="checkbox" />
+                </label>
+                <label class="toggle-row full">
+                  <span>Bloquear posición de los iconos
+                    <small class="icon-order-help">Al desbloquearlos, arrastra un icono o selecciónalo con Tab y usa las flechas.</small>
+                  </span>
+                  <input id="set-icons-locked" type="checkbox" />
                 </label>
                 <label class="toggle-row">
                   <span>Mostrar aplicaciones abiertas sin fijar</span>
@@ -540,22 +572,23 @@
                 </div>
               </div>
             </section>
+            <section id="panel-ai" role="tabpanel" aria-labelledby="tab-ai" hidden>
+              <h3>Medidores de IA</h3>
+              <p class="settings-note">Elige qué servicios medir. Cada uno conserva su propia lectura.</p>
+              <div class="settings-grid">
+                <label class="toggle-row"><span>Mostrar en el dock</span><input id="set-ai-docklet" type="checkbox" /></label>
+                <div class="field">
+                  <label for="set-ai-style">Presentación</label>
+                  <select id="set-ai-style"><option value="compact-stack">Compacta</option><option value="cards">Tarjetas</option></select>
+                </div>
+              </div>
+              <div id="ai-choices"></div>
+              <p class="settings-note">Al desactivar un medidor se detiene su lectura y se oculta. Las integraciones de terminal se gestionan por separado en el monitor de IA.</p>
+            </section>
             <section id="panel-widgets" role="tabpanel" aria-labelledby="tab-widgets" hidden>
               <h3>Indicadores</h3>
               <p class="settings-note">Elige la información que quieres tener a la vista.</p>
               <div class="settings-grid">
-                <div class="field">
-                  <label for="set-ai-style">Vista del monitor de IA</label>
-                  <select id="set-ai-style">
-                    <option value="compact-stack">Compacta · Tres filas</option>
-                    <option value="cards">Tarjetas · Tres columnas</option>
-                  </select>
-                </div>
-
-                <label class="toggle-row">
-                  <span>Mostrar el consumo de IA</span>
-                  <input id="set-ai-docklet" type="checkbox" />
-                </label>
                 <div class="widgets-settings-box" style="grid-column: 1 / -1">
                   <div class="widgets-settings-title">Herramientas y sensores</div>
                   <div class="widgets-switch-grid">
@@ -863,14 +896,14 @@
     </div>
 
     <!-- Modal de Energía y Descanso Automático -->
-    <div id="power-modal" class="modal-backdrop" role="dialog" aria-modal="true">
-      <div class="modal-card">
-        <div class="modal-header">
-          <h2 class="modal-title">Energía y Descanso Automático</h2>
-          <button class="btn btn-xs" id="close-power-modal">Cerrar</button>
+    <div id="power-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="power-title">
+      <div class="modal-card power-sheet">
+        <div class="power-top">
+          <h2 id="power-title"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v10M6.3 5.8a9 9 0 1 0 11.4 0"/></svg>Energía y descanso automático</h2>
+          <button type="button" class="power-icon-btn" id="close-power-modal" aria-label="Cerrar" title="Cerrar"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
         </div>
 
-        <div class="power-quick-grid">
+        <div class="power-quick-grid" role="group" aria-label="Acciones inmediatas">
           <button type="button" class="power-card-btn" data-power-now="display-off">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <rect x="2" y="3" width="20" height="14" rx="2" />
@@ -897,64 +930,57 @@
           </button>
         </div>
 
-        <div id="power-active-banner" class="power-active-banner" hidden>
-          <div class="power-active-meta">
-            <span id="power-active-title" class="power-active-title">Temporizador activo</span>
-            <span id="power-active-time" class="power-active-time">00:00</span>
-          </div>
-          <button type="button" id="btn-cancel-power-timer" class="btn btn-danger btn-xs">
-            Cancelar
-          </button>
-        </div>
-
-        <!-- Selector de Plan de Energía de Windows -->
-        <div class="power-plans-section">
-          <div class="power-plans-header">
-            <div class="power-plans-title-wrap">
-              <span>Plan de energía de Windows</span>
-              <span id="power-active-plan-badge" class="power-active-plan-badge" data-plan-level="balanced">Equilibrado · 60%</span>
-            </div>
-            <button type="button" id="btn-refresh-plans" class="btn btn-xs">↻</button>
+        <section class="power-plans-section" aria-labelledby="plans-title">
+          <div class="power-heading">
+            <h3 id="plans-title"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="17" height="12" rx="2"/><path d="M22 10v4M6 10v4m4-4v4m4-4v4"/></svg>Plan de energía</h3>
+            <button type="button" id="btn-refresh-plans" class="power-icon-btn" title="Actualizar planes" aria-label="Actualizar planes de Windows">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 11A8.5 8.5 0 0 0 5.8 6L3.5 9m0-5v5h5M3.5 13a8.5 8.5 0 0 0 14.7 5l2.3-3m0 5v-5h-5"/></svg>
+            </button>
           </div>
           <div id="power-plans-list" class="power-plans-list"></div>
-        </div>
+        </section>
 
-        <form id="power-timer-form" class="settings-grid">
-          <div class="field">
-            <label for="pwr-action">Acción al terminar el tiempo</label>
-            <select id="pwr-action">
-              <option value="display-off">Apagar pantalla</option>
-              <option value="suspend">Suspender computadora</option>
-              <option value="lock">Bloquear sesión</option>
-              <option value="break-reminder">Solo avisar descanso (pausa activa)</option>
-            </select>
+        <form id="power-timer-form">
+          <div class="power-heading">
+            <h3><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="14" r="8"/><path d="M10 2h4m-2 0v4m0 8 3-3m3-3 2-2"/></svg>Temporizador</h3>
+            <label class="power-repeat">Repetir cada ciclo<input id="pwr-repeat" role="switch" type="checkbox"></label>
           </div>
 
-          <div class="field">
-            <label for="pwr-minutes">Minutos hasta descanso / acción</label>
-            <input id="pwr-minutes" type="number" min="1" max="1440" value="30" required />
-          </div>
-
-          <div class="field" style="grid-column: 1 / -1">
-            <label>Atajos rápidos</label>
-            <div class="power-presets">
-              <button type="button" class="preset-chip" data-preset-min="10">10m</button>
-              <button type="button" class="preset-chip" data-preset-min="20">20m (vista)</button>
-              <button type="button" class="preset-chip active" data-preset-min="30">30m</button>
-              <button type="button" class="preset-chip" data-preset-min="45">45m</button>
-              <button type="button" class="preset-chip" data-preset-min="60">1 hora</button>
-              <button type="button" class="preset-chip" data-preset-min="90">1h 30m</button>
+          <div id="power-active-banner" class="power-active-banner" hidden>
+            <div class="power-active-meta">
+              <span id="power-active-title"></span>
+              <span id="power-active-time" role="timer"></span>
             </div>
+            <button type="button" id="btn-cancel-power-timer">Cancelar temporizador</button>
+            <div class="power-remaining" aria-hidden="true"><span id="power-remaining-fill"></span></div>
           </div>
 
-          <label class="toggle-row" style="grid-column: 1 / -1">
-            <span>Repetir automáticamente cada ciclo (descanso recurrente)</span>
-            <input id="pwr-repeat" type="checkbox" />
-          </label>
-
-          <div class="modal-footer" style="grid-column: 1 / -1">
-            <button type="button" class="btn" id="cancel-power-modal">Cerrar</button>
-            <button type="submit" class="btn btn-primary">Programar descanso</button>
+          <div class="power-fields">
+            <label for="pwr-action">Al terminar
+              <select id="pwr-action">
+                <option value="display-off">Apagar pantalla</option>
+                <option value="suspend">Suspender computadora</option>
+                <option value="lock">Bloquear sesión</option>
+                <option value="break-reminder">Avisar de un descanso</option>
+              </select>
+            </label>
+            <label for="pwr-minutes">Minutos
+              <input id="pwr-minutes" type="number" min="1" max="1440" value="30" required>
+            </label>
+          </div>
+          <div class="power-presets" role="group" aria-label="Duración">
+            <button type="button" class="preset-chip" data-preset-min="10">10 min</button>
+            <button type="button" class="preset-chip" data-preset-min="20">20 min</button>
+            <button type="button" class="preset-chip" data-preset-min="30">30 min</button>
+            <button type="button" class="preset-chip" data-preset-min="45">45 min</button>
+            <button type="button" class="preset-chip" data-preset-min="60">1 h</button>
+            <button type="button" class="preset-chip" data-preset-min="90">1 h 30</button>
+          </div>
+          <div class="power-footer">
+            <span class="power-preview"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><output id="power-due" for="pwr-minutes"></output></span>
+            <button type="submit" class="power-submit">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-9 3v5m-2.5-2.5h5"/></svg><span id="power-submit-label">Programar</span>
+            </button>
           </div>
         </form>
       </div>
@@ -1050,8 +1076,8 @@
 
         <div class="dev-ports-toolbar">
           <div class="dev-ports-filter-tabs" role="tablist">
-            <button type="button" id="tab-ports-dev" class="dev-filter-btn active" role="tab">Desarrollo</button>
-            <button type="button" id="tab-ports-all" class="dev-filter-btn" role="tab">Todos</button>
+            <button type="button" id="tab-ports-dev" class="dev-filter-btn" role="tab">Desarrollo</button>
+            <button type="button" id="tab-ports-all" class="dev-filter-btn active" role="tab">Todos</button>
           </div>
           <input
             id="dev-ports-search"
@@ -1067,10 +1093,11 @@
         <dialog id="stop-confirm" aria-labelledby="stop-title">
           <h3 id="stop-title">Detener grupo</h3>
           <p id="stop-details"></p>
-          <p>Se cerrarán estos procesos y sus conexiones. Podrías perder trabajo sin guardar.</p>
+          <label class="stop-related" hidden><input type="checkbox" id="stop-related"> Incluir los procesos relacionados</label>
+          <p>Se cerrarán todas las conexiones indicadas. Guarda tu trabajo antes de continuar.</p>
           <form method="dialog">
             <button type="submit" class="btn" autofocus value="cancel">Cancelar</button>
-            <button type="submit" class="btn btn-danger" value="stop">Detener</button>
+            <button type="submit" class="btn btn-danger" id="confirm-stop" value="stop">Detener</button>
           </form>
         </dialog>
       </div>
@@ -1078,6 +1105,7 @@
 
     <div id="toast" class="toast"></div>
 
+    <script src="js/startup.js"></script>
     <script type="module" src="js/dock.js"></script>
   </body>
 </html>

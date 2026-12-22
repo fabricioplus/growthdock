@@ -471,6 +471,23 @@ pub fn set_taskbar_hidden(hide: bool) -> Result<bool, String> {
     Ok(hide)
 }
 
+// Tras un cierre forzado, la barra puede seguir con SW_HIDE sin que exista
+// ya el proceso que la ocultó. Mostrarla sin modificar la preferencia de Windows.
+#[cfg(windows)]
+pub fn recover_hidden_taskbar() {
+    use windows_sys::Win32::UI::Shell::ABS_AUTOHIDE;
+    use windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible;
+    unsafe {
+        let primary = find_primary_taskbar();
+        if !primary.is_null()
+            && IsWindowVisible(primary) == 0
+            && get_appbar_state(primary) & ABS_AUTOHIDE as usize != 0
+        {
+            set_taskbar_windows_visibility(true);
+        }
+    }
+}
+
 #[cfg(windows)]
 pub fn restore_taskbar_if_hidden() {
     if !TASKBAR_HIDDEN_BY_US.swap(false, Ordering::SeqCst) {

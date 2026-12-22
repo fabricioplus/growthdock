@@ -7,5 +7,14 @@ fn main() {
         growthdock_lib::run_claude_statusline_bridge();
         return;
     }
+    if let Some(flag) = std::env::args().nth(1).filter(|arg| {
+        matches!(
+            arg.as_str(),
+            "--gemini-after-model" | "--antigravity-statusline"
+        )
+    }) {
+        growthdock_lib::run_google_meter(&flag);
+        return;
+    }
     growthdock_lib::run();
 }

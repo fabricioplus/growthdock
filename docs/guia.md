@@ -1,8 +1,8 @@
 # Guía de GrowthDock
 
-[Volver al README](../README.md) · [Descargar para Windows x64](https://github.com/fabricioplus/growthdock/releases/download/v0.1.3/GrowthDock_0.1.3_x64-setup.exe)
+[Volver al README](../README.md) · [Descargar para Windows x64](https://github.com/fabricioplus/growthdock/releases/download/v0.1.4/GrowthDock_0.1.4_x64-setup.exe)
 
-## Ajustes de GrowthDock 0.1.3
+## Ajustes de GrowthDock 0.1.4
 
 | Sección de Ajustes | Para qué sirve |
 | --- | --- |
@@ -10,7 +10,34 @@
 | **Ventanas** | Configura la agrupación, el indicador de ejecución, la visibilidad, la barra de Windows y el retardo de ocultación. |
 | **Atajos** | Asigna un atajo de teclado, un botón del ratón o ambos para mostrar el dock. |
 | **Indicadores** | Activa el monitor de IA y los sensores. Elige los discos y la ubicación del clima. |
+| **Medidores IA** | Elige por separado Codex, Claude Code, Antigravity, Gemini Chat y Gemini CLI. |
 | **Diagnóstico** | Activa el registro local de fallos de interfaz, cierres inesperados y cambios de foco. Revisa el informe antes de compartirlo. |
+
+### Ocultar el dock con clics o al alejar el cursor
+
+En **Ajustes → Ventanas → Al hacer clic fuera del dock** elige un modo y pulsa **Guardar cambios**.
+
+| Modo | Qué desencadena la ocultación |
+| --- | --- |
+| **Clásica** | Los clics externos mantienen el dock visible. Activa el temporizador si quieres ocultarlo al alejarte. |
+| **Inteligente** · inicial | Dos clics completos del botón principal fuera del dock, con un segundo como máximo entre ellos. Pueden estar en lugares distintos. |
+| **Inmediata** | Un clic completo del botón principal fuera del dock. |
+
+En los dos últimos modos, GrowthDock oculta la ventana al soltar el botón que completa el gesto. El segundo es el plazo para dar el siguiente clic. No se añade una espera después. Los arrastres, los menús, el cambio de orden y los paneles abiertos quedan protegidos.
+
+**Ocultar al alejar el cursor** funciona por separado. Puedes usar los clics con ese interruptor apagado. Al activarlo, elige de **0,3 a 8 segundos**. Si quieres que la barra se quede fija, elige **Clásica** y apaga el temporizador.
+
+Para recuperarla, acerca el cursor al borde del monitor principal. Si ya estaba allí al ocultarla, retíralo y vuelve a acercarlo. También puedes usar el atajo o botón asignado. El borde responde con las ventanas habituales maximizadas y respeta el bloqueo de pantalla completa.
+
+### Organizar los iconos y las sesiones
+
+En **Ajustes → Ventanas** puedes activar **Bloquear posición de los iconos**. También puedes cambiarlo con un clic derecho en el dock. El bloqueo conserva el orden y permite seguir abriendo aplicaciones, editar sus accesos o añadir otros al final.
+
+- **Con el ratón**, arrastra un icono hasta la marca de inserción y suéltalo. Pulsa **Esc** para cancelar.
+- **Con el teclado**, selecciona el icono con **Tab**. También puedes hacer clic derecho sobre él y elegir **Mover con flechas**. Usa **← / →** si el dock es horizontal y **↑ / ↓** si es vertical. Pulsa **Esc** para terminar.
+- **Los accesos fijados** conservan su posición al reiniciar. Las aplicaciones sin fijar se ordenan dentro de su propio grupo mientras permanecen abiertas. Si quieres conservar una de ellas, haz clic derecho y elige **Fijar esta app en el Dock**.
+
+En el modo **Apilar en un icono**, pasa el cursor sobre una aplicación con varias ventanas. La rueda del ratón recorre la lista mientras el título, el contador y el botón **+ Nueva** permanecen visibles. El botón aparece cuando GrowthDock conoce la ruta para iniciar otra instancia.
 
 ### Mostrar el dock con el teclado o el ratón
 
@@ -19,7 +46,9 @@ Abre **Ajustes → Atajos**. Puedes activar el ratón y el teclado de forma inde
 1. Pulsa **Detectar botón**. Tienes 12 segundos para presionar el botón del ratón que quieras usar. Con **Esc** cancelas la detección.
 2. Comprueba qué aparece en **Mostrar el dock**. Puedes elegir el clic central, los laterales Atrás y Adelante o los botones 6, 7 y 8 cuando el controlador los comunica a Windows. Los clics izquierdo y derecho se reservan para el uso normal.
 3. Si el programa del fabricante envía una combinación de teclas, aparecerá en **Atajo de teclado**. Revisa también el campo del ratón, porque guardar un atajo de teclado conserva cualquier botón que ya tuvieras asignado.
-4. Pulsa **Guardar cambios**. El acceso muestra el dock durante al menos 2,5 segundos, incluso a pantalla completa. Si activaste la ocultación automática, mantén el cursor sobre la barra para seguir usándola.
+4. Pulsa **Guardar cambios**. El atajo permite mostrar el dock incluso a pantalla completa. En el escritorio puedes volver a ocultarlo mediante clics. Si activaste la ocultación automática, mantén el cursor sobre la barra para seguir usándola.
+
+**Juegos a pantalla completa.** Cuando el juego está en primer plano, mover el cursor al borde deja la barra oculta y los clics pasan al juego. En Dota 2 se aplica también en modo ventana. Para abrir el dock durante la partida, usa el atajo o el botón asignado. Si el juego sigue activo, el dock se oculta de nuevo tras 2,5 segundos aunque el cursor permanezca en el borde. Al volver al escritorio con **Alt+Tab**, el borde recupera su función habitual.
 
 ![Ejemplo de la detección del botón 7 antes de guardar](assets/raton.png)
 
@@ -51,18 +80,18 @@ Abre **Ajustes de GrowthDock**. En **Posición en pantalla** elige abajo, arriba
 
 En **Ajustes → Ventanas → Iconos del escritorio** pulsa **Ocultar iconos** o **Mostrar iconos**. El cambio se aplica de inmediato en el Explorador de Windows y no se deshace al cancelar el formulario. Puedes revertirlo aunque GrowthDock esté cerrado con un clic derecho en el escritorio, en **Ver → Mostrar iconos del escritorio**. Los archivos y accesos directos se conservan.
 
-![Ajustes de visibilidad del escritorio en modo de demostración](assets/escritorio.png)
+![Ajustes de visibilidad, clics, bloqueo de iconos y escritorio en modo de demostración](assets/ventanas.png)
 
 ### Terminales y servicios
 
 Abre **Terminales** en el dock. Si no aparece, activa **Ajustes → Indicadores → Puertos / Dev**. La vista **Desarrollo** muestra servidores de desarrollo detectados. **Todos** añade otros puertos TCP en escucha, salvo procesos de sistema excluidos.
 
-![Ejemplo de puertos agrupados por proyecto y servicio](assets/terminales.png)
+![Vista compacta con una fila por proceso y sus puertos](assets/terminales-compactas.png)
 
 - Busca por puerto, nombre, editor, servicio o PID. El nombre de proyecto y el framework aparecen cuando se pueden inferir. Si faltan, usa el ejecutable y el PID para reconocerlos.
-- Cada grupo contiene puertos de un mismo proceso o procesos de desarrollo que comparten un antecesor compatible. Compartir editor por sí solo no agrupa proyectos. Buscar un puerto conserva el resto del grupo a la vista.
+- Cada fila corresponde a un PID. Si un proceso escucha en varios puertos, elige el puerto en esa fila. Puedes filtrar por PID sin perder las otras direcciones del proceso.
 - **Copiar** copia la URL de localhost. **Abrir** intenta acceder por HTTP. Algunos servicios, como bases de datos, necesitan su propio cliente.
-- **Detener grupo** cierra los procesos indicados, incluidas todas sus conexiones. Guarda tu trabajo y comprueba los PID antes de confirmar. GrowthDock comprueba de nuevo la identidad de los procesos y sus puertos. Si la lista cambió, usa **Actualizar**. Los servicios administrados por Windows y los procesos sin identificación suficiente quedan en modo de solo lectura.
+- **Detener** afecta al proceso de la fila y a todas sus conexiones. Cuando hay un grupo compatible, marca **Incluir los procesos relacionados** para ampliar el cierre. Compartir editor por sí solo no agrupa proyectos. Guarda tu trabajo y comprueba los PID antes de confirmar. GrowthDock comprueba de nuevo la identidad de los procesos y sus puertos. Si la lista cambió, usa **Actualizar**. Los servicios administrados por Windows y los procesos sin identificación suficiente quedan en modo de solo lectura.
 
 ## Qué puedes hacer
 
@@ -91,17 +120,26 @@ Si una sesión no responde, comprueba primero que la ventana todavía aparece en
 
 ## Datos e integraciones
 
-El seguimiento local está activo de forma predeterminada. Usa **Pausar** o **Reanudar** en cada tarjeta para controlar las consultas de ese proveedor. Al pausar se conservan los últimos valores y los reinicios de ciclo programados.
+Abre **Ajustes → Medidores IA**, elige los servicios y pulsa **Guardar cambios**. Puedes activar a la vez Gemini Chat, Antigravity y Gemini CLI. El dock compacto usa dos columnas cuando hay más de tres servicios. **Mostrar en el dock** controla la visibilidad de todo el grupo. El interruptor individual decide si GrowthDock lee y muestra ese servicio.
 
-| Proveedor | Fuente de información | Integración opcional |
-| --- | --- | --- |
-| Codex | Sesiones en `~/.codex/sessions` y consultas a `codex app-server` | No requiere instalar un puente |
-| Claude Code | Actividad en `~/.claude/projects` | `statusLine` comunica las cuotas disponibles a GrowthDock |
-| Gemini / Antigravity | `agy usage --json` cuando está disponible o actividad local en `~/.gemini` | El comando de PowerShell `AfterModel` registra fecha y modelo para contar solicitudes |
+![Cinco servicios configurables en Medidores IA, con datos de demostración](assets/ajustes-ia.png)
 
-El escaneo inicial no instala ni retira integraciones. **Activar integración** solicita confirmación antes de editar `~/.claude/settings.json` o `~/.gemini/settings.json`. Si el archivo ya existe, se conserva una copia inicial llamada `settings.json.growthdock.bak` en la misma carpeta. En Claude Code, GrowthDock sustituye la línea de estado y guarda la anterior para restaurarla al quitar la integración.
+El monitor identifica el origen de cada lectura. **Oficial** indica una cuota recibida del proveedor, **Local** identifica un dato leído de una sesión o un contador del equipo y **Manual** señala un porcentaje que registraste tú. **Guardada** indica que se conserva un dato anterior. Comprueba cuándo se actualizó la lectura. Una raya significa que todavía faltan datos o que la lectura venció.
 
-Pausar la lectura de datos deja los comandos instalados en cada herramienta. Usa **Quitar integración** antes de mover o desinstalar GrowthDock. Si el seguimiento está en pausa, reanúdalo para acceder al botón.
+### Terminales
+
+- **Codex**. Pulsa **Mostrar en la terminal** en su tarjeta y vuelve a abrir Codex CLI. GrowthDock añade los campos `five-hour-limit` y `weekly-limit` a `[tui].status_line` en `~/.codex/config.toml` o en `CODEX_HOME`. Respeta los otros campos y `notify`. Puedes personalizarlos con [`/statusline`](https://developers.openai.com/codex/cli/slash-commands/). Codex muestra lo disponible cuando lo comunica la cuenta. El dock muestra el consumo de Codex vinculado a tu plan de ChatGPT. Busca `rate_limits` en los últimos 256 KiB de hasta cuatro sesiones recientes y reutiliza las lecturas sin cambios. El chat general de ChatGPT queda fuera de esta medición.
+- **Claude Code**. Conecta `statusLine` desde el monitor. GrowthDock conserva la línea anterior, que podrás restaurar desde **Quitar integración**. Después de usar Claude Code verás los periodos que comunique tu cuenta.
+- **Antigravity**. **Conectar Antigravity** utiliza la [barra de estado](https://antigravity.google/docs/cli/statusline/) en `~/.gemini/antigravity-cli/settings.json`. La integración conserva la barra integrada y respeta otras barras personalizadas. Lee solo los porcentajes de los modelos Gemini. Sin esa conexión, **Actualizar** intenta [`agy usage --json`](https://antigravity.google/docs/cli/commands/usage/) si está disponible. Durante la actualización automática GrowthDock solo consulta datos locales. Sin la herramienta, usa **Registrar sin CLI**.
+- **Gemini CLI**. Para cuentas con acceso, **Conectar Gemini CLI** instala un [comando AfterModel](https://geminicli.com/docs/hooks/reference/) en `~/.gemini/settings.json`. Registra hora y modelo y cuenta las llamadas de las últimas 24 horas. Una pregunta puede generar varias llamadas. Si antes instalaste el puente de PowerShell, quítalo y vuelve a conectar Gemini CLI para usar el ejecutable nativo.
+
+Las integraciones piden confirmación antes de editar los archivos. Ciérralas con **Quitar integración** antes de mover o desinstalar GrowthDock. Si el medidor está oculto o en pausa, actívalo para acceder al botón. Pausar el medidor detiene las lecturas de GrowthDock. Los comandos de terminal configurados siguen asociados a sus herramientas.
+
+### Cuenta personal de Google
+
+En **Gemini Chat → Abrir Gemini**, visita **Configuración → Límites de uso** según la [ayuda de Gemini](https://support.google.com/gemini/answer/16275805?hl=es). Usa **Registrar cuota**, indica si copiaste el porcentaje usado o el disponible e introduce uno o ambos periodos. Puedes pegar `72 %` o escribir `72`. Si elegiste disponible, verás un 28 % usado. El reinicio es opcional y se interpreta en la hora local. Al vencer, vuelve a registrar la lectura. Este flujo funciona sin instalar Gemini CLI ni acceder a las cookies del navegador.
+
+El mismo formulario permite anotar cuotas de Antigravity por separado. Una lectura posterior de Antigravity puede actualizar su propia tarjeta. Los contadores locales y las lecturas manuales solo modifican lo que muestra GrowthDock.
 
 ### Almacenamiento y red
 
@@ -112,6 +150,6 @@ Pausar la lectura de datos deja los comandos instalados en cada herramienta. Usa
 
 ## Antes de desinstalar
 
-1. Quita las integraciones opcionales de Claude Code y Gemini que hayas activado.
+1. Desde el monitor, retira las integraciones opcionales que hayas activado para tus herramientas de IA.
 2. Si ocultaste la barra de tareas, restáurala desde la bandeja de Windows.
 3. Sal de GrowthDock desde la bandeja y desinstálalo desde **Configuración → Aplicaciones** de Windows.
